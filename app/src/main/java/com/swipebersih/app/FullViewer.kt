@@ -98,6 +98,7 @@ private fun Modifier.rotated(deg: Int): Modifier = if (deg == 0) this else this.
  * Viewer layar penuh ala galeri. [snapshot] = daftar saat dibuka; item yang sudah ditandai erase
  * disembunyikan, dan kembali muncul jika di-undo.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FullViewer(
     snapshot: List<Media>,
