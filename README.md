@@ -96,8 +96,9 @@ Judul layar, isi penampil, dan tombol Swipe selalu mengikuti tampilan yang aktif
 | | |
 |---|---|
 | 🔍 **Cubit untuk zoom grid** | Dari 1 sampai 60 kolom. Di 1 kolom, foto tampil utuh sesuai rasio aslinya |
-| 🎯 **Buka media di 12 kolom atau kurang** | Di 13 kolom ke atas tile hanya digambar (supaya ringan) dan tidak bisa dibuka. Grid di sana digambar dalam satu Canvas dari thumbnail mini yang tersimpan di perangkat (lihat bagian *Thumbnail mini*), tanpa border dan tanpa kotak kosong per tile (celahnya transparan). Ketuk tile di sana memunculkan kedipan border biru di tepi grid dan pesan kecil di bawah. Cubit sampai 12 kolom atau kurang, border berkedip lagi sebagai tanda tile sudah bisa dibuka |
-| ✋ **Select di grid rapat** | Tahan tile untuk mulai memilih. Saat mode Select aktif, satu ketukan = pilih |
+| 🎯 **Buka media di 7 kolom atau kurang** | Di 8 kolom ke atas tile hanya digambar sebagai siluet (supaya ringan) dan tidak bisa dibuka. Grid di sana digambar dalam satu Canvas dari thumbnail mini yang tersimpan di perangkat (lihat bagian *Thumbnail mini*), tanpa border dan tanpa kotak kosong per tile (celahnya transparan). Ketuk tile di sana memunculkan kedipan border biru di tepi grid dan pesan kecil di bawah. Cubit sampai 7 kolom atau kurang, border berkedip lagi sebagai tanda tile sudah bisa dibuka |
+| 🔦 **Tahan 1 detik = zoom otomatis** | Di grid rapat (8 kolom ke atas), tahan satu foto selama 1 detik. Foto itu ditandai border biru, grid zoom sendiri sampai 7 kolom dan menggulir supaya foto tersebut ada di tengah layar, siap diketuk. Sentuh layar lagi untuk membatalkan. Border hilang sendiri beberapa detik kemudian |
+| ✋ **Select di grid rapat** | Ketuk tombol **Select** di atas, lalu satu ketukan = pilih. Tahan tile untuk masuk mode select hanya berlaku di 7 kolom atau kurang (di grid rapat, tahan dipakai untuk zoom otomatis) |
 | 📅 **Pembatas hari** | Tiap hari diberi judul, misalnya "Minggu • 6 Des 2026". Di Foto/Video bisa dimatikan lewat menu ⋮ di pojok kanan atas supaya semua media rapat tanpa judul. Pilihan diingat |
 | 🧷 **Posisi scroll diingat** | Buka foto di tengah galeri, lalu kembali: kamu tetap di tempat yang sama. Berlaku juga setelah keluar dari mode Swipe, dan untuk tiap tab dan tiap album |
 | 🎚️ **Slider cepat di kanan** | Seret untuk lompat jauh. Label tanggal muncul di sebelahnya, jadi mudah mencari foto bulan tertentu |
@@ -137,6 +138,8 @@ Tombol **Select** ada di pojok kanan atas setiap galeri.
 | ↔️ **Geser kiri-kanan** | Seret kotak seleksi biru. Mulai dari item belum terpilih = memilih, dari item terpilih = melepas |
 | ↕️ **Geser atas-bawah** | Tetap scroll biasa |
 | 🧲 **Tepi layar** | Saat menyeret dekat tepi atas atau bawah, grid scroll otomatis |
+| ☑️ **Ceklis di tiap tanggal** | Saat mode select aktif dan pembatas tanggal tampil, setiap judul tanggal punya ceklis di kanan. Ketuk judul = pilih (atau lepas) semua media hari itu. Ceklis penuh = semua terpilih, tanda strip = sebagian |
+| 📆 **Rentang tanggal** | Tahan satu judul tanggal lalu seret ke judul tanggal lain: semua media dari tanggal pertama sampai tanggal terakhir ikut terpilih (atau terlepas, bila hari pertama sudah terpilih penuh). Dekat tepi layar, grid scroll otomatis. Berlaku di grid biasa maupun grid rapat |
 
 Aksi untuk item terpilih: **Favorit**, **Salin**, **Potong**, dan **Erase**.
 Tombol Kembali keluar dari mode select.
@@ -246,9 +249,11 @@ Bisa juga lewat Android Studio: **Build > Build APK**.
 
 ## Thumbnail mini
 
-Untuk grid rapat (13 kolom ke atas), Pilah membuat thumbnail 96px untuk semua media dan menyimpannya
+Untuk grid rapat (8 kolom ke atas), Pilah membuat thumbnail 96px untuk semua media dan menyimpannya
 dalam lembar WebP (64 thumbnail per lembar) di penyimpanan aplikasi, sekitar 100-135 MB untuk 19 ribu media (perkiraan).
 Saat kolom sangat rapat, lembar didekode pada resolusi lebih kecil (48px atau 24px) supaya hemat memori.
+Di 8 sampai sekitar 12 kolom, tile (kira-kira 90 sampai 135 piksel di HP lebar 1080 piksel) memakai lembar 96px
+yang diperbesar sedikit: terlihat agak lembut, bukan kotak-kotak, dan memang dimaksudkan sebagai siluet untuk mencari foto.
 Pembuatan pertama jalan di latar belakang dari media terbaru ke terlama dan bisa dilanjutkan bila aplikasi
 ditutup; selama belum selesai, muncul keterangan "Menyiapkan pratinjau" dan tile yang belum siap tampil
 kosong. Menghapus data aplikasi menghapus cache ini dan dibuat ulang otomatis.

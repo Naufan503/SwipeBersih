@@ -141,7 +141,10 @@ internal fun CoarseGrid(
     widthPx: Float,
     heightPx: Float,
     onMarquee: (Rect?) -> Unit,
-    blink: () -> Unit
+    blink: () -> Unit,
+    days: DayGroups,
+    focus: FocusZoom,
+    onFocusBegin: (Int, Float) -> Unit
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -159,12 +162,19 @@ internal fun CoarseGrid(
     val holder = remember { arrayOfNulls<CoarseLayout>(1) }
     if (holder[0] !== layout) {
         val old = holder[0]
-        val anchor = if (old == null) {
-            GridAnchors.peek(gridState) ?: Snapshot.withoutReadObservation { gridState.firstVisibleItemIndex }
+        val fi = if (focus.active) focus.index else -1
+        if (fi in cells.indices) {
+            // fokus-zoom: tile yang ditahan tetap di layar dan pelan-pelan meluncur ke tengah
+            val want = focus.fromY + ((heightPx - layout.ts) / 2f - focus.fromY) * focus.progress
+            scroll = (layout.yOfCell(fi) - want).coerceIn(0f, maxScroll(layout))
         } else {
-            old.cellAtY(Snapshot.withoutReadObservation { scroll })
+            val anchor = if (old == null) {
+                GridAnchors.peek(gridState) ?: Snapshot.withoutReadObservation { gridState.firstVisibleItemIndex }
+            } else {
+                old.cellAtY(Snapshot.withoutReadObservation { scroll })
+            }
+            scroll = layout.yOfCell(anchor.coerceIn(0, (cells.size - 1).coerceAtLeast(0))).coerceIn(0f, maxScroll(layout))
         }
-        scroll = layout.yOfCell(anchor.coerceIn(0, (cells.size - 1).coerceAtLeast(0))).coerceIn(0f, maxScroll(layout))
         holder[0] = layout
     }
     LaunchedEffect(layout) {
@@ -195,12 +205,38 @@ internal fun CoarseGrid(
         }
     }
     val bmpPaint = remember { Paint(Paint.FILTER_BITMAP_FLAG) }
+    val boxPx = with(density) { 20.dp.toPx() }
+    val cornerPx = with(density) { 4.dp.toPx() }
+    val checkInset = with(density) { 44.dp.toPx() }
+    val outlinePaint = remember(density) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = with(density) { 2.dp.toPx() }; color = 0xB3FFFFFF.toInt()
+        }
+    }
+    val fillPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = 0xFF2196F3.toInt() } }
+    val markPaint = remember(density) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = with(density) { 2.5.dp.toPx() }
+            strokeCap = Paint.Cap.ROUND; color = 0xFFFFFFFF.toInt()
+        }
+    }
+    val focusPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF64B5F6.toInt() } }
+    val focusOuterPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xCCFFFFFF.toInt() } }
+    val tmpRect = remember { RectF() }
+    val minStroke = with(density) { 1.5.dp.toPx() }
+    val maxStroke = with(density) { 4.dp.toPx() }
     val selPaint = remember { Paint().apply { color = 0x66FFFFFF } }
     val src = remember { IRect() }
     val dst = remember { RectF() }
     val padX = with(density) { 12.dp.toPx() }
 
     fun keyOf(idx: Int): String? = (cells.getOrNull(idx) as? TileCell)?.m?.key
+
+    fun toggleDay(d: Int) {
+        val now = selectedNow
+        val ks = days.keysOf(d)
+        selection.keys = if (days.state(d, now) == 2) now - ks.toSet() else now + ks
+    }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
@@ -209,6 +245,7 @@ internal fun CoarseGrid(
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        focus.cancel()
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.changes.count { it.pressed } >= 2) {
@@ -221,8 +258,42 @@ internal fun CoarseGrid(
                         } while (event.changes.any { it.pressed })
                     }
                 }
+                // tahan 1 detik (tidak sedang select): tandai tile itu, grid zoom sendiri ke OpenCols kolom
+                .pointerInput(selecting) {
+                    if (selecting) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val slop = viewConfiguration.touchSlop
+                        // tata letak terbaru (kolom berubah saat fokus-zoom, handler ini tidak boleh ikut dimulai ulang)
+                        val lay = holder[0] ?: layout
+                        val idx = lay.tileAt(down.position.x, down.position.y + scroll)
+                        var out = 0
+                        val res = withTimeoutOrNull(1000L) {
+                            while (out == 0) {
+                                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                if (ev.changes.count { it.pressed } > 1) {
+                                    out = 3
+                                } else {
+                                    val ch = ev.changes.firstOrNull { it.id == down.id }
+                                    if (ch == null || !ch.pressed) out = 1
+                                    else if ((ch.position - down.position).getDistance() > slop) out = 2
+                                }
+                            }
+                            out
+                        }
+                        if (res == null && idx >= 0) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onFocusBegin(idx, lay.yOfCell(idx) - scroll)
+                            // sisa sentuhan dihabiskan di sini supaya jari yang masih menempel tidak ikut menggulir
+                            do {
+                                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                ev.changes.forEach { it.consume() }
+                            } while (ev.changes.any { it.pressed })
+                        }
+                    }
+                }
                 // mode select: seret kiri-kanan = kotak seleksi
-                .pointerInput(selecting, layout) {
+                .pointerInput(selecting, layout, days) {
                     if (!selecting) return@pointerInput
                     val edge = 72.dp.toPx()
                     var anchorX = 0f
@@ -263,9 +334,89 @@ internal fun CoarseGrid(
                         selection.keys = if (selectMode) base + rectSet else base - rectSet
                     }
 
+                    // hari di bawah titik (pembatas atau tile), -1 jika tidak ada
+                    fun dayAtPoint(x: Float, y: Float): Int {
+                        val cy = y + scroll
+                        if (layout.rows == 0 || cy < 0f) return -1
+                        val rr = layout.rowAt(cy)
+                        val first = layout.rowFirst[rr]
+                        val ci = if (layout.rowCount[rr] < 0) first else layout.tileAt(x, cy).let { if (it >= 0) it else first }
+                        return days.dayOfCell.getOrElse(ci) { -1 }
+                    }
+
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val slop = viewConfiguration.touchSlop
+
+                        // Pembatas tanggal: ketuk = pilih / lepas satu hari, tahan lalu seret ke tanggal lain = pilih rentang hari
+                        val dayA = if (layout.rows > 0 && down.position.y + scroll >= 0f &&
+                            layout.rowCount[layout.rowAt(down.position.y + scroll)] < 0
+                        ) days.dayOfCell.getOrElse(layout.rowFirst[layout.rowAt(down.position.y + scroll)]) { -1 } else -1
+                        if (dayA >= 0) {
+                            var out = 0
+                            val res = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                                while (out == 0) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (ev.changes.count { it.pressed } > 1) {
+                                        out = 3
+                                    } else {
+                                        val ch = ev.changes.firstOrNull { it.id == down.id }
+                                        if (ch == null) out = 3
+                                        else if (!ch.pressed) out = 1
+                                        else if ((ch.position - down.position).getDistance() > slop) out = 2
+                                    }
+                                }
+                                out
+                            }
+                            if (res == 1) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                toggleDay(dayA)
+                            } else if (res == null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val base = selectedNow
+                                val addMode = days.state(dayA, base) != 2
+                                var dayB = dayA
+                                var curX = down.position.x
+                                var curY = down.position.y
+                                fun applyDays() {
+                                    val rg = days.range(dayA, dayB)
+                                    selection.keys = if (addMode) base + rg else base - rg
+                                }
+                                applyDays()
+                                val scroller = scope.launch {
+                                    while (true) {
+                                        delay(16)
+                                        val h = size.height.toFloat()
+                                        val dy = when {
+                                            curY < edge -> -(edge - curY) / edge * 28f
+                                            curY > h - edge -> (curY - (h - edge)) / edge * 28f
+                                            else -> 0f
+                                        }
+                                        if (dy != 0f) {
+                                            scrollState.scrollBy(-dy)
+                                            val d = dayAtPoint(curX, curY)
+                                            if (d >= 0 && d != dayB) { dayB = d; applyDays() }
+                                        }
+                                    }
+                                }
+                                try {
+                                    while (true) {
+                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                        val ch = ev.changes.firstOrNull { it.id == down.id }
+                                        ev.changes.forEach { it.consume() }
+                                        if (ch == null || !ch.pressed) break
+                                        curX = ch.position.x
+                                        curY = ch.position.y
+                                        val d = dayAtPoint(curX, curY)
+                                        if (d >= 0 && d != dayB) { dayB = d; applyDays() }
+                                    }
+                                } finally {
+                                    scroller.cancel()
+                                }
+                            }
+                            return@awaitEachGesture
+                        }
+
                         var started = false
                         var vertical = false
                         var job: Job? = null
@@ -323,18 +474,10 @@ internal fun CoarseGrid(
                         onMarquee(null)
                     }
                 }
-                // ketuk / tahan
+                // ketuk (tahan 1 detik ditangani di atas: fokus-zoom)
                 .pointerInput(layout) {
                     var lastHintAt = 0L
                     detectTapGestures(
-                        onLongPress = { p ->
-                            if (!selection.active) {
-                                keyOf(layout.tileAt(p.x, p.y + scroll))?.let {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    selection.start(it)
-                                }
-                            }
-                        },
                         onTap = { p ->
                             if (selection.active) {
                                 keyOf(layout.tileAt(p.x, p.y + scroll))?.let { selection.toggle(it) }
@@ -345,7 +488,7 @@ internal fun CoarseGrid(
                                     lastHintAt = now
                                     Toast.makeText(
                                         context,
-                                        "Cubit dua jari sampai $OpenCols kolom atau kurang untuk membuka media",
+                                        "Tahan 1 detik pada foto untuk zoom otomatis, atau cubit sampai $OpenCols kolom",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -360,6 +503,8 @@ internal fun CoarseGrid(
                 @Suppress("UNUSED_VARIABLE")
                 val redraw = ThumbSheets.decodeVer // berubah saat lembar baru siap didekode
                 val sel = selected
+                val fKey = focus.key
+                val fIdx = focus.index
                 drawIntoCanvas { canvas ->
                     val nc = canvas.nativeCanvas
                     val l = layout
@@ -388,7 +533,30 @@ internal fun CoarseGrid(
                         val cnt = l.rowCount[r]
                         if (cnt < 0) {
                             val h = cells[l.rowFirst[r]] as? HeaderCell
-                            if (h != null) nc.drawText(h.label, padX, top + l.headerH * 0.68f, textPaint)
+                            if (h != null) {
+                                nc.drawText(h.label, padX, top + l.headerH * 0.68f, textPaint)
+                                if (selecting) {
+                                    val di = days.dayOfCell.getOrElse(l.rowFirst[r]) { -1 }
+                                    if (di >= 0) {
+                                        val st = days.state(di, sel)
+                                        val cx = size.width - checkInset
+                                        val cy = top + l.headerH / 2f
+                                        val half = boxPx / 2f
+                                        tmpRect.set(cx - half, cy - half, cx + half, cy + half)
+                                        if (st == 0) {
+                                            nc.drawRoundRect(tmpRect, cornerPx, cornerPx, outlinePaint)
+                                        } else {
+                                            nc.drawRoundRect(tmpRect, cornerPx, cornerPx, fillPaint)
+                                            if (st == 2) {
+                                                nc.drawLine(cx - half * 0.5f, cy, cx - half * 0.1f, cy + half * 0.45f, markPaint)
+                                                nc.drawLine(cx - half * 0.1f, cy + half * 0.45f, cx + half * 0.55f, cy - half * 0.4f, markPaint)
+                                            } else {
+                                                nc.drawLine(cx - half * 0.5f, cy, cx + half * 0.5f, cy, markPaint)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         } else {
                             for (k in 0 until cnt) {
                                 val idx = l.rowFirst[r] + k
@@ -409,6 +577,14 @@ internal fun CoarseGrid(
                                 if (sel.isNotEmpty()) {
                                     val key = (cells[idx] as? TileCell)?.m?.key
                                     if (key != null && key in sel) nc.drawRect(x, top, x + ts, top + ts, selPaint)
+                                }
+                                if (fKey != null && idx == fIdx && (cells[idx] as? TileCell)?.m?.key == fKey) {
+                                    val sw = (ts * 0.22f).coerceIn(minStroke, maxStroke)
+                                    focusPaint.strokeWidth = sw
+                                    focusOuterPaint.strokeWidth = minStroke * 0.8f
+                                    val out = sw / 2f
+                                    nc.drawRect(x - out, top - out, x + ts + out, top + ts + out, focusOuterPaint)
+                                    nc.drawRect(x + out, top + out, x + ts - out, top + ts - out, focusPaint)
                                 }
                             }
                         }

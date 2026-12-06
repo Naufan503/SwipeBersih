@@ -62,10 +62,11 @@ import kotlin.math.roundToInt
 const val MaxCols = 60
 
 /**
- * Sampai sebanyak ini kolom, ketuk media = buka. Di atasnya (grid rapat) tile tidak bisa dibuka:
- * hanya digambar ringan. Cubit dulu sampai OpenCols kolom atau kurang.
+ * Sampai sebanyak ini kolom, ketuk media = buka. Di atasnya (grid rapat, mulai OpenCols + 1 = 8 kolom)
+ * tile tidak bisa dibuka: hanya digambar ringan dari thumbnail mini (siluet). Cubit dulu sampai
+ * OpenCols kolom atau kurang, atau tahan 1 detik di satu foto supaya grid zoom sendiri ke sana.
  */
-const val OpenCols = 12
+const val OpenCols = 7
 
 internal sealed interface Cell
 internal data class HeaderCell(val label: String, val id: String) : Cell
@@ -107,6 +108,71 @@ class SelectionState {
 }
 
 private val SelectBlue = Color(0xFF2196F3)
+private val FocusColor = Color(0xFF64B5F6)
+
+/**
+ * Pengelompokan per hari (pembatas tanggal): memilih satu hari penuh atau rentang hari di mode select.
+ * Semua indeks mengacu ke daftar sel (pembatas + tile) yang sama dengan grid.
+ */
+internal class DayGroups(cells: List<Cell>) {
+    val isHeader = BooleanArray(cells.size)
+    /** indeks hari (urutan tampil) untuk setiap sel; -1 jika tidak ada pembatas */
+    val dayOfCell = IntArray(cells.size) { -1 }
+    val ordById = HashMap<String, Int>()
+    private val dayKeys = ArrayList<List<String>>()
+
+    init {
+        var cur: ArrayList<String>? = null
+        var ord = -1
+        for (i in cells.indices) {
+            val c = cells[i]
+            if (c is HeaderCell) {
+                val g = ArrayList<String>()
+                cur = g
+                dayKeys.add(g)
+                ord++
+                ordById[c.id] = ord
+                isHeader[i] = true
+                dayOfCell[i] = ord
+            } else if (c is TileCell) {
+                cur?.add(c.m.key)
+                dayOfCell[i] = if (cur != null) ord else -1
+            }
+        }
+    }
+
+    fun keysOf(day: Int): List<String> = dayKeys.getOrNull(day) ?: emptyList()
+
+    /** 0 = tidak ada yang dipilih, 1 = sebagian, 2 = semua */
+    fun state(day: Int, sel: Set<String>): Int {
+        val ks = dayKeys.getOrNull(day) ?: return 0
+        if (ks.isEmpty() || sel.isEmpty()) return 0
+        var n = 0
+        for (k in ks) if (k in sel) n++
+        return if (n == 0) 0 else if (n == ks.size) 2 else 1
+    }
+
+    /** Semua tile dari hari [a] sampai hari [b] (urutan bebas). */
+    fun range(a: Int, b: Int): Set<String> {
+        val out = HashSet<String>()
+        for (d in minOf(a, b)..maxOf(a, b)) dayKeys.getOrNull(d)?.let { out.addAll(it) }
+        return out
+    }
+}
+
+/**
+ * Fokus-zoom: tahan 1 detik di grid rapat. Tile yang ditahan ditandai border, grid zoom sendiri ke OpenCols
+ * kolom dan di-scroll supaya tile itu meluncur ke tengah layar (siap diketuk).
+ */
+internal class FocusZoom {
+    var key by mutableStateOf<String?>(null)
+    var active by mutableStateOf(false)
+    var index = -1
+    var fromY = 0f
+    var progress = 0f
+    var job: Job? = null
+    fun cancel() { job?.cancel(); job = null; active = false }
+}
 
 /**
  * Grid galeri. Cubit dua jari untuk mengubah jumlah kolom (1..MaxCols).
@@ -149,6 +215,57 @@ fun MediaGrid(
     val selectedNow by rememberUpdatedState(selected)
     var marquee by remember { mutableStateOf<Rect?>(null) }
 
+    val days = remember(cells) { DayGroups(cells) }
+    val daysNow by rememberUpdatedState(days)
+    val focus = remember { FocusZoom() }
+    DisposableEffect(Unit) { onDispose { focus.cancel() } }
+    LaunchedEffect(selecting) { if (selecting) focus.key = null }
+    // border penanda hilang sendiri beberapa detik setelah zoom selesai
+    LaunchedEffect(focus.key, focus.active) {
+        if (focus.key != null && !focus.active) {
+            delay(4000)
+            focus.key = null
+        }
+    }
+
+    /** Tahan 1 detik di grid rapat: zoom otomatis ke OpenCols kolom sambil menggulir ke tile [idx]. */
+    fun beginFocus(idx: Int, fromY: Float) {
+        val k = (cells.getOrNull(idx) as? TileCell)?.m?.key ?: return
+        focus.cancel()
+        focus.key = k
+        focus.index = idx
+        focus.fromY = fromY
+        focus.progress = 0f
+        focus.active = true
+        val start = colsF.floatValue
+        val target = OpenCols.toFloat()
+        focus.job = scope.launch {
+            try {
+                val t0 = withFrameNanos { it }
+                while (true) {
+                    val now = withFrameNanos { it }
+                    val t = ((now - t0) / 800_000_000f).coerceIn(0f, 1f)
+                    val e = 1f - (1f - t) * (1f - t)
+                    focus.progress = e
+                    colsF.floatValue = start + (target - start) * e
+                    if (t >= 1f) break
+                }
+                colsF.floatValue = target
+            } finally {
+                focus.active = false
+            }
+            // grid biasa sudah tampil: gulir halus supaya tile yang ditahan ada di tengah layar
+            delay(150)
+            try {
+                val li = state.layoutInfo
+                val tile = li.viewportSize.width / OpenCols
+                state.animateScrollToItem(idx, -(li.viewportSize.height / 2 - tile / 2))
+            } catch (e: Exception) {
+                // abaikan: posisi tetap dekat tile
+            }
+        }
+    }
+
     BoxWithConstraints(modifier) {
         val gap = if (cols > 12) 1.dp else 2.dp
         val tilePx = with(density) { ((maxWidth - gap * (cols - 1)) / cols).roundToPx() }.coerceAtLeast(1)
@@ -157,7 +274,8 @@ fun MediaGrid(
             CoarseGrid(
                 cells = cells, cols = cols, colsF = colsF, gridState = state, selection = selection,
                 widthPx = constraints.maxWidth.toFloat(), heightPx = constraints.maxHeight.toFloat(),
-                onMarquee = { marquee = it }, blink = { blink() }
+                onMarquee = { marquee = it }, blink = { blink() },
+                days = days, focus = focus, onFocusBegin = { i, y -> beginFocus(i, y) }
             )
         } else {
         // kembali dari grid rapat: lanjut dari sel paling atas terakhir
@@ -171,6 +289,7 @@ fun MediaGrid(
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        focus.cancel()
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.changes.count { it.pressed } >= 2) {
@@ -227,9 +346,94 @@ fun MediaGrid(
                         selection.keys = if (selectMode) base + rectSet else base - rectSet
                     }
 
+                    fun itemIndexAt(x: Float, y: Float): Int {
+                        for (info in state.layoutInfo.visibleItemsInfo) {
+                            val l = info.offset.x
+                            val t = info.offset.y
+                            if (x >= l && x < l + info.size.width && y >= t && y < t + info.size.height) return info.index
+                        }
+                        return -1
+                    }
+
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val slop = viewConfiguration.touchSlop
+
+                        // Pembatas tanggal: ketuk = pilih / lepas satu hari, tahan lalu seret ke tanggal lain = pilih rentang hari
+                        val dnow = daysNow
+                        val hi = itemIndexAt(down.position.x, down.position.y)
+                        if (hi >= 0 && dnow.isHeader.getOrElse(hi) { false }) {
+                            val dayA = dnow.dayOfCell[hi]
+                            var out = 0
+                            val res = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                                while (out == 0) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (ev.changes.count { it.pressed } > 1) {
+                                        out = 3
+                                    } else {
+                                        val c = ev.changes.firstOrNull { it.id == down.id }
+                                        if (c == null) out = 3
+                                        else if (!c.pressed) out = 1
+                                        else if ((c.position - down.position).getDistance() > slop) out = 2
+                                    }
+                                }
+                                out
+                            }
+                            if (res == 1) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val now = selectedNow
+                                val ks = dnow.keysOf(dayA)
+                                selection.keys = if (dnow.state(dayA, now) == 2) now - ks.toSet() else now + ks
+                            } else if (res == null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val base = selectedNow
+                                val addMode = dnow.state(dayA, base) != 2
+                                var dayB = dayA
+                                var curX = down.position.x
+                                var curY = down.position.y
+                                fun applyDays() {
+                                    val rg = dnow.range(dayA, dayB)
+                                    selection.keys = if (addMode) base + rg else base - rg
+                                }
+                                fun updateDayB() {
+                                    val ix = itemIndexAt(curX, curY)
+                                    val d = if (ix >= 0) dnow.dayOfCell.getOrElse(ix) { -1 } else -1
+                                    if (d >= 0 && d != dayB) { dayB = d; applyDays() }
+                                }
+                                applyDays()
+                                val edge2 = 72.dp.toPx()
+                                val scroller = scope.launch {
+                                    while (true) {
+                                        delay(16)
+                                        val h = size.height.toFloat()
+                                        val dy = when {
+                                            curY < edge2 -> -(edge2 - curY) / edge2 * 28f
+                                            curY > h - edge2 -> (curY - (h - edge2)) / edge2 * 28f
+                                            else -> 0f
+                                        }
+                                        if (dy != 0f) {
+                                            state.scrollBy(dy)
+                                            updateDayB()
+                                        }
+                                    }
+                                }
+                                try {
+                                    while (true) {
+                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                        val c = ev.changes.firstOrNull { it.id == down.id }
+                                        ev.changes.forEach { it.consume() }
+                                        if (c == null || !c.pressed) break
+                                        curX = c.position.x
+                                        curY = c.position.y
+                                        updateDayB()
+                                    }
+                                } finally {
+                                    scroller.cancel()
+                                }
+                            }
+                            return@awaitEachGesture
+                        }
+
                         var started = false
                         var vertical = false
                         var job: Job? = null
@@ -334,11 +538,29 @@ fun MediaGrid(
                 contentType = { c -> if (c is HeaderCell) 0 else 1 }
             ) { c ->
                 if (c is HeaderCell) {
-                    Text(
-                        c.label,
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold
-                    )
+                    val ord = days.ordById[c.id] ?: -1
+                    val st = if (selecting && ord >= 0) days.state(ord, selected) else 0
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .padding(start = 12.dp, end = if (selecting) 34.dp else 12.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            c.label, Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold
+                        )
+                        if (selecting && ord >= 0) {
+                            Icon(
+                                when (st) {
+                                    2 -> Icons.Default.CheckBox
+                                    1 -> Icons.Default.IndeterminateCheckBox
+                                    else -> Icons.Default.CheckBoxOutlineBlank
+                                },
+                                "Pilih satu hari",
+                                tint = if (st > 0) SelectBlue else Color.White.copy(alpha = 0.7f)
+                            )
+                        }
+                    }
                 } else if (c is TileCell) {
                     val m = c.m
                     val sel = m.key in selected
@@ -376,6 +598,7 @@ fun MediaGrid(
                                 tint = Color(0xFFFFC107)
                             )
                         }
+                        if (m.key == focus.key) Box(Modifier.fillMaxSize().border(3.dp, FocusColor))
                         if (sel) {
                             val bw = if (cols > 12) 1.5.dp else 3.dp
                             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)).border(bw, Color.White))
