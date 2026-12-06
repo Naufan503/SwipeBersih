@@ -12,10 +12,31 @@ Pilah cepat dengan satu tangan, tinjau dulu, baru hapus permanen.
 ![Android](https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-UI-4285F4?logo=jetpackcompose&logoColor=white)
-![Versi](https://img.shields.io/badge/versi-2.0-0F766E)
+![Tanpa internet](https://img.shields.io/badge/internet-tidak%20dipakai-444)
 ![Lisensi](https://img.shields.io/badge/lisensi-MIT-blue)
 
 </div>
+
+---
+
+## Daftar isi
+
+- [Apa ini?](#apa-ini)
+- [Cara kerja yang aman](#cara-kerja-yang-aman)
+- [Fitur](#fitur)
+  - [Layar utama](#layar-utama)
+  - [Mode Swipe](#mode-swipe-keep--erase)
+  - [Mode Select](#mode-select-pilih-banyak)
+  - [Penampil layar penuh](#penampil-layar-penuh)
+  - [Video](#video)
+  - [Album, salin, dan pindah](#album-salin-dan-pindah)
+  - [Favorit](#favorit)
+  - [Panel Erase](#panel-erase)
+- [Cara pakai](#cara-pakai)
+- [Pasang aplikasi](#pasang-aplikasi)
+- [Privasi dan izin](#privasi-dan-izin)
+- [Teknologi dan struktur kode](#teknologi)
+- [Status, bug, lisensi](#status)
 
 ---
 
@@ -24,43 +45,11 @@ Pilah cepat dengan satu tangan, tinjau dulu, baru hapus permanen.
 Pilah (dulu bernama SwipeBersih) membantu kamu merapikan galeri tanpa pusing.
 Geser **kiri** untuk menandai **Erase**, geser **kanan** untuk **Keep**.
 Tanda hanya mencatat lokasi file. **Tidak ada yang terhapus** sampai kamu
-mengonfirmasinya di tab Erase.
+mengonfirmasinya sendiri di tab Erase.
 
-Sejak versi 2.0, Pilah juga berfungsi sebagai galeri lengkap:
-lihat semua foto dan video, jelajahi album, salin atau pindah file.
-
-## Fitur
-
-### Memilah dengan swipe
-
-| | |
-|---|---|
-| 👆 **Swipe atau tombol** | Kiri = Erase, kanan = Keep, tengah = Undo |
-| 🤚 **Nyaman satu tangan** | Tombol berdekatan, bisa dipindah ke kiri atau kanan |
-| 🗂️ **Pilih kelompok** | Per bulan, minggu, atau folder |
-| 📊 **Urutkan** | Berdasarkan tanggal atau ukuran file |
-| ⏭️ **Lewati yang sudah ditandai** | Fokus ke media yang belum dipilah |
-| ℹ️ **Info lengkap** | Tanggal, ukuran, resolusi, perangkat, durasi, fps |
-
-### Galeri
-
-| | |
-|---|---|
-| 🎞️ **Tab Video, Foto, Album, Erase** | Semua media rapi di satu tempat |
-| 🔍 **Cubit untuk zoom grid** | Dari 1 sampai 40 kolom |
-| 📅 **Pembatas hari** | Mudah mencari berdasarkan tanggal |
-| 📁 **Album** | Lihat isi folder, urutkan, salin atau pindah file |
-| 🙈 **Otomatis tersembunyi** | Media bertanda Erase tidak muncul di galeri |
-
-### Penampil layar penuh
-
-| | |
-|---|---|
-| 🖼️ **Foto utuh** | Tidak terpotong, bisa dicubit sampai 6x dan diputar |
-| 🎬 **Video** | Autoplay, slider, play/pause, mute, kecepatan putar |
-| 🔁 **Ulang** | Ulang satu video, satu folder, atau matikan |
-| 📱 **Mode landscape** | HP tetap tegak, UI hilang otomatis |
-| 📤 **Aksi cepat** | Bagikan, salin, pindah, info, erase, undo |
+Selain pembersih, Pilah juga galeri lengkap: lihat semua foto dan video,
+jelajahi album, tandai favorit, salin atau pindah file, dan putar video dengan
+kontrol yang lengkap.
 
 ## Cara kerja yang aman
 
@@ -74,16 +63,156 @@ flowchart LR
 
 - Menandai **tidak mengubah atau memindahkan** file.
 - Tanda tersimpan walau aplikasi ditutup.
-- Penghapusan memakai dialog konfirmasi resmi Android, maksimal 500 file per konfirmasi.
+- Media bertanda Erase otomatis **disembunyikan dari galeri**, jadi tidak ikut terlihat saat kamu menjelajah.
+- Penghapusan memakai dialog konfirmasi resmi Android, maksimal 500 file per konfirmasi. Lebih dari itu dikirim bertahap.
 
 > ⚠️ File yang dihapus permanen **tidak bisa dikembalikan**.
+
+---
+
+## Fitur
+
+### Layar utama
+
+Bar bawah berisi lima tombol: **Video**, **Foto**, **Favorit**, **Album**, **Erase**.
+
+**Foto dan Video berbagi satu tampilan.** Secara default keduanya menyala bersama
+dengan satu latar bulat yang menyatu, dan galeri menampilkan **semua foto dan video**
+urut tanggal terbaru.
+
+| Kamu ketuk | Hasilnya |
+|---|---|
+| **Foto** (saat tampilan semua) | Hanya foto. Latar bulat pindah ke tombol Foto |
+| **Video** (saat tampilan semua) | Hanya video. Latar bulat pindah ke tombol Video |
+| **Foto** saat sudah di tampilan foto | Kembali ke tampilan semua |
+| **Video** saat sudah di tampilan video | Kembali ke tampilan semua |
+| **Foto** saat di tampilan video | Pindah ke foto saja |
+| **Foto** atau **Video** dari tab lain | Masuk ke tampilan foto saja atau video saja |
+
+Judul layar, isi penampil, dan tombol Swipe selalu mengikuti tampilan yang aktif.
+
+**Grid galeri**
+
+| | |
+|---|---|
+| 🔍 **Cubit untuk zoom grid** | Dari 1 sampai 40 kolom. Di 1 kolom, foto tampil utuh sesuai rasio aslinya |
+| 📅 **Pembatas hari** | Tiap hari diberi judul, misalnya "Minggu • 6 Des 2026" |
+| 🧷 **Posisi scroll diingat** | Buka foto di tengah galeri, lalu kembali: kamu tetap di tempat yang sama. Berlaku juga setelah keluar dari mode Swipe, dan untuk tiap tab dan tiap album |
+| 🎚️ **Slider cepat di kanan** | Seret untuk lompat jauh. Label tanggal muncul di sebelahnya, jadi mudah mencari foto bulan tertentu |
+| 🏷️ **Lencana** | Durasi di video, bintang di favorit. Ukuran file muncul di isi album saat diurut berdasarkan ukuran. Lencana otomatis hilang saat kolom sangat rapat |
+| 🧮 **Total di judul** | Jumlah file dan total ukuran ditampilkan di bawah judul |
+
+### Mode Swipe (Keep / Erase)
+
+Tekan tombol **Swipe** di layar mana pun untuk mulai memilah. Cakupannya mengikuti
+layar asalnya: semua, foto saja, video saja, atau satu album.
+
+| | |
+|---|---|
+| 👆 **Geser atau tombol** | Kiri = Erase, kanan = Keep, tombol tengah = Undo |
+| ⭐ **Geser ke bawah** | Tandai Favorit (otomatis Keep juga). Geser lagi untuk melepas |
+| 🤚 **Nyaman satu tangan** | Tombol berdekatan di bawah, bisa ditukar ke kiri atau kanan (**Swap**) dan pilihanmu diingat |
+| 🗂️ **Pilih kelompok** | Semua, per bulan, per minggu, atau per folder |
+| 📊 **Urutkan** | Terbaru, terlama, nama, terbesar, terkecil |
+| ⏭️ **Skip** | Lewati media yang sudah ditandai supaya fokus ke yang belum dipilah. Pilihan diingat |
+| ↩️ **Undo berlapis** | Batalkan langkah sebelumnya berulang kali, termasuk tanda favorit |
+| 🧭 **Daftar thumbnail** | Ikon warna kecil di bawah menunjukkan mana yang Keep dan Erase. Ketuk untuk loncat |
+| 📌 **Info di layar** | Posisi dan total ukuran folder di atas. Di bawah: tanggal, ukuran, resolusi, durasi, fps, perangkat, dan status KEEP / ERASE / BELUM DIPILIH. Teks panjang berjalan otomatis |
+| 🧮 **Penghitung Erase** | Total file dan ukuran yang ditandai tampil di samping tombol Erase. Ketuk untuk membuka panel Erase |
+| 🔍 **Zoom dua jari** | Berlaku untuk foto dan video, sampai 6x. Tombol dan panel menghilang saat zoom, dan zoom kembali sendiri setelah 3 detik kecuali jari masih menempel |
+| 👆👆 **Ketuk dua kali** | Zoom masuk ke titik yang diketuk dan bertahan sampai diketuk dua kali lagi |
+| 🎬 **Video** | Autoplay, berulang, slider, mute, play/pause. Otomatis jeda saat aplikasi ke latar belakang |
+
+### Mode Select (pilih banyak)
+
+Tombol **Select** ada di pojok kanan atas setiap galeri.
+
+| | |
+|---|---|
+| ☑️ **Ketuk** | Pilih atau batal pilih satu item |
+| ✋ **Tahan tombol Select** | Pilih semua item di layar itu |
+| ✊ **Tahan satu item** | Langsung masuk mode select dengan item itu terpilih |
+| ↔️ **Geser kiri-kanan** | Seret kotak seleksi biru. Mulai dari item belum terpilih = memilih, dari item terpilih = melepas |
+| ↕️ **Geser atas-bawah** | Tetap scroll biasa |
+| 🧲 **Tepi layar** | Saat menyeret dekat tepi atas atau bawah, grid scroll otomatis |
+
+Aksi untuk item terpilih: **Favorit**, **Salin**, **Potong**, dan **Erase**.
+Tombol Kembali keluar dari mode select.
+
+### Penampil layar penuh
+
+Ketuk media mana pun untuk membukanya. Geser kiri-kanan untuk pindah media.
+Bar sistem disembunyikan supaya layar benar-benar penuh, dan poni kamera dihormati.
+
+| | |
+|---|---|
+| 🖼️ **Foto utuh** | Tidak pernah terpotong. Cubit sampai 8x |
+| 🔄 **Putar foto** | Putar dengan dua jari, otomatis mengunci ke kelipatan 90°. Putaran diingat per foto, hanya di dalam Pilah (file asli tidak diubah) |
+| 👆👆 **Ketuk dua kali** | Zoom masuk atau keluar di titik yang diketuk |
+| 🎯 **Tengah** | Zoom selalu berpusat di tengah layar, berguna untuk video |
+| 🙈 **Ketuk sekali** | Sembunyikan atau tampilkan kontrol |
+| 🗑️ **Erase dan Undo** | Tandai langsung dari penampil. Item bertanda disembunyikan dari urutan, dan Undo membawamu kembali ke item itu |
+| 📤 **Aksi cepat** | Info detail, bagikan, salin, potong, undo, erase |
+| ℹ️ **Info detail** | Nama, lokasi, tanggal, ukuran, resolusi, durasi dan fps (video), serta merek dan model perangkat (foto) |
+
+### Video
+
+| | |
+|---|---|
+| ▶️ **Autoplay** | Video langsung main begitu halamannya berhenti |
+| 🎚️ **Slider panjang** | Play/pause di kiri, waktu berjalan di kanan |
+| ⏩ **Ketuk dua kali ala YouTube** | Kiri mundur, kanan maju. Mulai 1 detik, naik dua kali lipat tiap 5 ketukan beruntun (1, 2, 4, 8 detik dan seterusnya). Ketukan dua kali di **tengah** layar dipakai untuk zoom |
+| 🐢 **Kecepatan** | 0,25x sampai 3x. Nada suara tetap normal |
+| 🔁 **Ulang** | Satu video, seluruh folder (berputar ke video berikutnya), atau mati |
+| 🔇 **Mute** | Satu ketukan |
+| 📱 **Mode landscape** | HP tetap tegak, tampilan diputar. Tombol aksi pindah ke panel kiri dan kanan, tombol play/pause diperbesar, dan UI hilang sendiri setelah 3 detik tanpa sentuhan |
+| ⏭️ **Next / Previous** | Next langsung ke video berikutnya. Previous: sekali ketuk kembali ke awal, dua kali ketuk ke video sebelumnya. Foto dilewati di landscape |
+| 🔋 **Hemat** | Pemutar dijeda otomatis saat aplikasi ke latar belakang |
+
+### Album, salin, dan pindah
+
+| | |
+|---|---|
+| 📁 **Daftar album** | Cubit untuk ubah ukuran kotak. Urutkan: terbaru, nama, terbesar, terkecil |
+| 📂 **Isi album** | Sama seperti galeri, plus urutan (terbaru, terlama, nama, terbesar, terkecil) dan saklar pembatas tanggal. Pengaturan diingat |
+| 📋 **Salin dan potong** | Dari mode select atau penampil. Spanduk kecil mengingatkan apa yang sedang dibawa |
+| 📌 **Tempel** | Buka album tujuan lalu ketuk ikon tempel, atau ketuk ikon di kotak album langsung dari daftar |
+| ✅ **Pindah aman** | Pindah meminta izin tulis ke sistem Android, lalu mengubah folder tujuan |
+| 🚫 **Cegah salah** | Kalau file sudah ada di folder tujuan, kamu diberi tahu dan tidak ada yang diubah |
+
+### Favorit
+
+Tandai lewat geser ke bawah di mode Swipe, atau lewat mode Select.
+
+| | |
+|---|---|
+| ⭐ **Tab Favorit** | Semua media berbintang di satu tempat, ada bintang di pojok kotaknya |
+| 🔀 **Dua tampilan** | Pembatas "tanggal • folder", atau daftar album. Pilihan diingat |
+| 📦 **Salin semua ke folder Favorite** | Foto ke `Pictures/Favorite`, video ke `Movies/Favorite` |
+| 🧹 **Salin semua dan hapus tanda** | Seperti di atas, lalu tanda bintang dilepas |
+| ✂️ **Pindah semua** | Pindahkan seluruh favorit ke folder Favorite. Selalu ada dialog konfirmasi |
+
+### Panel Erase
+
+Tempat semua media bertanda Erase menunggu keputusanmu.
+
+| | |
+|---|---|
+| 🔢 **Lencana jumlah** | Angka di ikon Erase menunjukkan berapa file yang menunggu |
+| 📊 **Ringkasan** | Jumlah file dan total ukuran yang akan dihapus |
+| 👆 **Ketuk untuk memilih** | Pilih sebagian saja. Tanpa pilihan, tombol Restore dan Hapus berlaku untuk **semua** |
+| ♻️ **Restore** | Batalkan tanda, file kembali muncul di galeri |
+| 🗑️ **Hapus permanen** | Ada dialog konfirmasi berisi jumlah file dan ukuran, lalu konfirmasi resmi dari sistem Android |
+
+---
 
 ## Cara pakai
 
 1. Buka aplikasi dan izinkan akses foto dan video.
-2. Pilih tab **Foto**, **Video**, atau **Album**.
-3. Tekan tombol **Swipe** untuk mulai memilah.
-4. Buka tab **Erase**, periksa ulang, lalu hapus permanen.
+2. Jelajahi di tab **Foto/Video** (semua, foto saja, atau video saja), **Album**, atau **Favorit**.
+3. Tekan tombol **Swipe** untuk mulai memilah. Geser kiri Erase, kanan Keep, bawah Favorit.
+4. Buka tab **Erase**, periksa ulang, restore yang salah tandai.
+5. Hapus permanen, lalu konfirmasi di dialog Android.
 
 ## Pasang aplikasi
 
@@ -114,7 +243,8 @@ Bisa juga lewat Android Studio: **Build > Build APK**.
 
 ## Privasi dan izin
 
-Aplikasi tidak meminta izin internet. Semua proses terjadi di perangkatmu.
+Aplikasi **tidak meminta izin internet**. Semua proses terjadi di perangkatmu.
+Tanda Keep, Erase, dan Favorit disimpan lokal di perangkat.
 
 | Izin | Untuk apa |
 |---|---|
@@ -135,9 +265,10 @@ Folder `app/src/main/java/com/swipebersih/app/`
 | File | Isi |
 |---|---|
 | `MainActivity.kt` | Izin media, setup Coil |
-| `App.kt` | Navigasi tab, state bersama, hapus permanen, salin dan pindah |
+| `App.kt` | Navigasi tab, filter Foto/Video, state bersama, hapus permanen, salin dan pindah |
 | `Data.kt` | Query MediaStore, grouping, urutan, penyimpanan tanda |
-| `Gallery.kt` | Grid galeri, daftar dan isi album |
+| `Gallery.kt` | Grid galeri, slider cepat, mode select, daftar dan isi album |
+| `Favorites.kt` | Tab Favorit |
 | `Thumb.kt` | Thumbnail kecil dan cache memori |
 | `Swipe.kt` | Mode swipe Keep/Erase |
 | `Viewer.kt` | Zoom dan video untuk mode swipe |
@@ -150,7 +281,7 @@ Folder `app/src/main/java/com/swipebersih/app/`
 
 ## Status
 
-Versi 2.0 aktif dikembangkan dan masih diuji. Yang belum diuji menyeluruh:
+Pilah aktif dikembangkan dan masih diuji. Yang belum diuji menyeluruh:
 kinerja dengan ribuan media, hapus lebih dari 500 file sekaligus, dan akses
 sebagian media di Android 14+. Gunakan **file salinan** saat mencoba hapus permanen.
 
