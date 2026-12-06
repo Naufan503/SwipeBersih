@@ -61,8 +61,10 @@ internal object GridAnchors {
 internal class CoarseLayout(
     val cells: List<Cell>, val cols: Int, widthPx: Float, val gap: Float, val headerH: Float
 ) {
-    val ts: Float = ((widthPx - gap * (cols - 1)) / cols).coerceAtLeast(1f)
+    // semua ukuran bulat (piksel utuh): tile tidak berkedip/bergetar saat digeser pelan
+    val ts: Float = kotlin.math.floor((widthPx - gap * (cols - 1)) / cols).coerceAtLeast(1f)
     val pitch: Float = ts + gap
+    val left: Float = kotlin.math.floor((widthPx - (cols * ts + (cols - 1) * gap)) / 2f).coerceAtLeast(0f)
     val rowTop = FloatArray(cells.size + 1)
     val rowFirst = IntArray(cells.size + 1)
     val rowCount = IntArray(cells.size + 1)
@@ -118,8 +120,8 @@ internal class CoarseLayout(
         if (rows == 0 || y < 0f || x < 0f) return -1
         val r = rowAt(y)
         if (rowCount[r] <= 0) return -1
-        val c = (x / pitch).toInt()
-        if (c >= rowCount[r]) return -1
+        val c = ((x - left) / pitch).toInt()
+        if (x < left || c >= rowCount[r]) return -1
         return rowFirst[r] + c
     }
 }
@@ -146,8 +148,8 @@ internal fun CoarseGrid(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val gap = with(density) { 1.dp.toPx() }
-    val headerH = with(density) { 38.dp.toPx() }
+    val gap = with(density) { 1.dp.toPx() }.roundToInt().coerceAtLeast(1).toFloat()
+    val headerH = with(density) { 38.dp.toPx() }.roundToInt().toFloat()
     val layout = remember(cells, cols, widthPx) { CoarseLayout(cells, cols, widthPx, gap, headerH) }
     fun maxScroll(l: CoarseLayout) = (l.contentH - heightPx).coerceAtLeast(0f)
 
@@ -243,8 +245,8 @@ internal fun CoarseGrid(
                         while (r < layout.rows && layout.rowTop[r] < bottom) {
                             val cnt = layout.rowCount[r]
                             if (cnt > 0 && layout.rowTop[r] + layout.ts > top) {
-                                val c0 = (rect.left / layout.pitch).toInt().coerceAtLeast(0)
-                                val c1 = minOf((rect.right / layout.pitch).toInt(), cnt - 1)
+                                val c0 = ((rect.left - layout.left) / layout.pitch).toInt().coerceAtLeast(0)
+                                val c1 = minOf(((rect.right - layout.left) / layout.pitch).toInt(), cnt - 1)
                                 for (c in c0..c1) keyOf(layout.rowFirst[r] + c)?.let { hit += it }
                             }
                             r++
@@ -354,7 +356,7 @@ internal fun CoarseGrid(
                 .scrollable(scrollState, Orientation.Vertical)
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                val sc = scroll
+                val sc = scroll.roundToInt().toFloat() // posisi bulat
                 @Suppress("UNUSED_VARIABLE")
                 val redraw = ThumbSheets.decodeVer // berubah saat lembar baru siap didekode
                 val sel = selected
@@ -362,7 +364,9 @@ internal fun CoarseGrid(
                     val nc = canvas.nativeCanvas
                     val l = layout
                     val ts = l.ts
-                    var r = l.rowAt(sc)
+                    val lod = ThumbSheets.lodFor(ts)
+                    val firstRow = l.rowAt(sc)
+                    var r = firstRow
                     while (r < l.rows) {
                         val top = l.rowTop[r] - sc
                         if (top > size.height) break
@@ -373,15 +377,16 @@ internal fun CoarseGrid(
                         } else {
                             for (k in 0 until cnt) {
                                 val idx = l.rowFirst[r] + k
-                                val x = k * l.pitch
+                                val x = l.left + k * l.pitch
                                 val slot = slots[idx]
                                 if (slot >= 0) {
-                                    val bmp = ThumbSheets.sheet(slot / ThumbSheets.PER_SHEET)
+                                    val bmp = ThumbSheets.sheet(slot / ThumbSheets.PER_SHEET, lod)
                                     if (bmp != null) {
+                                        val cp = bmp.width / ThumbSheets.PER_ROW // ukuran satu thumbnail di bitmap ini
                                         val pos = slot % ThumbSheets.PER_SHEET
-                                        val sx = (pos % ThumbSheets.PER_ROW) * ThumbSheets.CELL
-                                        val sy = (pos / ThumbSheets.PER_ROW) * ThumbSheets.CELL
-                                        src.set(sx, sy, sx + ThumbSheets.CELL, sy + ThumbSheets.CELL)
+                                        val sx = (pos % ThumbSheets.PER_ROW) * cp
+                                        val sy = (pos / ThumbSheets.PER_ROW) * cp
+                                        src.set(sx, sy, sx + cp, sy + cp)
                                         dst.set(x, top, x + ts, top + ts)
                                         nc.drawBitmap(bmp, src, dst, bmpPaint)
                                     }
@@ -394,6 +399,18 @@ internal fun CoarseGrid(
                         }
                         r++
                     }
+                    // siapkan (dekode) lembar untuk baris tepat di atas dan di bawah layar supaya tidak muncul kosong saat scroll
+                    fun prefetch(row: Int) {
+                        if (row < 0 || row >= l.rows || l.rowCount[row] <= 0) return
+                        val a = slots[l.rowFirst[row]]
+                        val b = slots[l.rowFirst[row] + l.rowCount[row] - 1]
+                        if (a >= 0) ThumbSheets.ensure(a / ThumbSheets.PER_SHEET, lod)
+                        if (b >= 0) ThumbSheets.ensure(b / ThumbSheets.PER_SHEET, lod)
+                    }
+                    val ahead = l.rowAt(sc + size.height * 1.7f)
+                    for (pr in r until ahead + 1) prefetch(pr)
+                    val behind = l.rowAt((sc - size.height * 0.7f).coerceAtLeast(0f))
+                    for (pr in behind until firstRow) prefetch(pr)
                 }
             }
         }

@@ -66,6 +66,7 @@ fun App() {
     val albumColsF = remember { mutableFloatStateOf(2f) }
     var tab by remember { mutableStateOf(HomeTab.MEDIA) }
     var filter by remember { mutableStateOf(MediaFilter.ALL) }
+    var mediaSep by remember { mutableStateOf(store.mediaSeparators) }
     // Posisi scroll disimpan di sini supaya tidak hilang saat viewer / swipe dibuka lalu ditutup
     val gridStates = remember { mutableMapOf<String, LazyGridState>() }
     fun gridState(key: String): LazyGridState = gridStates.getOrPut(key) { LazyGridState(0, 0) }
@@ -273,6 +274,8 @@ fun App() {
                         favs = favs, onFav = { l -> toggleFav(l) },
                         onErase = { l -> eraseMany(l) },
                         onClip = { l, cut -> clipMany(l, cut) },
+                        separators = mediaSep,
+                        onSeparators = { mediaSep = it; store.mediaSeparators = it },
                         gridState = gridState("media:" + filter.name)
                     )
                 }

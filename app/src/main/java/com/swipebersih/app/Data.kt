@@ -191,6 +191,11 @@ class Store(context: Context) {
         get() = prefs.getInt("alphaBg", 0)
         set(v) { prefs.edit().putInt("alphaBg", v).apply() }
 
+    /** Pembatas tanggal di tab Foto/Video (semua folder) */
+    var mediaSeparators: Boolean
+        get() = prefs.getBoolean("mediaSep", true)
+        set(v) { prefs.edit().putBoolean("mediaSep", v).apply() }
+
     var favAlbumView: Boolean
         get() = prefs.getBoolean("favAlbumView", false)
         set(v) { prefs.edit().putBoolean("favAlbumView", v).apply() }

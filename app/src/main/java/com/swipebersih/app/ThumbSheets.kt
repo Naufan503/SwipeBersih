@@ -30,8 +30,8 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Cache thumbnail mini (64px) yang dikemas dalam "lembar" (sheet): satu lembar = 8x8 thumbnail
- * = satu gambar WebP 512x512. Dipakai grid rapat (lebih dari OpenCols kolom): grid menggambar
+ * Cache thumbnail mini (96px) yang dikemas dalam "lembar" (sheet): satu lembar = 8x8 thumbnail
+ * = satu gambar WebP 768x768. Dipakai grid rapat (lebih dari OpenCols kolom): grid menggambar
  * langsung dari lembar, tanpa memanggil sistem per foto.
  *
  * Penyimpanan (filesDir/sheets): s<N>.webp per lembar dan index.bin (id media -> nomor entri).
@@ -39,7 +39,9 @@ import java.util.concurrent.ConcurrentHashMap
  * Pembuatan jalan di latar belakang, dari media terbaru ke terlama, dan bisa dilanjutkan.
  */
 object ThumbSheets {
-    const val CELL = 64
+    const val CELL = 96
+    /** inSampleSize per tingkat resolusi: 0 = 96px, 1 = 48px, 2 = 24px per thumbnail */
+    private val LODS = intArrayOf(1, 2, 4)
     const val PER_ROW = 8
     const val PER_SHEET = PER_ROW * PER_ROW
     private const val SHEET_PX = CELL * PER_ROW
@@ -62,7 +64,8 @@ object ThumbSheets {
     private var job: Job? = null
     private val buildGate = Semaphore(4)
     private val decodeGate = Semaphore(3)
-    private val lock = Any()
+    private val lock = Any()      // pembuatan lembar (pekerjaan latar)
+    private val loadLock = Any()  // daftar dekode; dipakai thread gambar, jangan ditahan lama
 
     private val index = ConcurrentHashMap<Long, Int>()
     private var loaded = false
@@ -72,7 +75,8 @@ object ThumbSheets {
     @Volatile private var building: Bitmap? = null
     @Volatile private var buildSheet = -1
 
-    private val cache = object : LruCache<Int, Bitmap>(40 * 1024 * 1024) {
+    // kunci = lembar * 4 + tingkat resolusi
+    private val cache = object : LruCache<Int, Bitmap>(48 * 1024 * 1024) {
         override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount
     }
     private val loading = HashSet<Int>()
@@ -85,34 +89,53 @@ object ThumbSheets {
     /** Nomor entri untuk media ini; -2 = belum ada, -1 = gagal dibuat, >= 0 = valid. */
     fun slotOf(m: Media): Int = index[m.tid] ?: -2
 
-    /** Lembar nomor [n] sebagai bitmap, atau null jika sedang didekode (grid digambar ulang setelah siap). */
-    fun sheet(n: Int): Bitmap? {
-        if (buildSheet == n) building?.let { return it }
-        cache.get(n)?.let { return it }
-        val d = dir ?: return null
-        val start = synchronized(lock) { n !in failed && loading.add(n) }
-        if (start) {
-            scope.launch {
-                try {
-                    decodeGate.withPermit {
-                        val f = File(d, "s$n.webp")
-                        val bmp = if (f.exists()) {
-                            BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply {
-                                inPreferredConfig = Bitmap.Config.RGB_565
-                            })
-                        } else null
-                        if (bmp != null) {
-                            cache.put(n, bmp)
-                            decodeVer++
-                        } else {
-                            synchronized(lock) { failed.add(n) }
-                        }
+    /** Tingkat resolusi lembar yang cocok untuk tile sebesar [tilePx]: thumbnail terkecil yang tidak lebih kecil dari tile. */
+    fun lodFor(tilePx: Float): Int {
+        for (i in LODS.indices.reversed()) if (CELL / LODS[i] >= tilePx) return i
+        return 0
+    }
+
+    /** Minta lembar [n] pada tingkat [lod] didekode (tidak mengembalikan apa-apa). */
+    fun ensure(n: Int, lod: Int) {
+        if (buildSheet == n) return
+        val key = n * 4 + lod
+        if (cache.get(key) != null) return
+        val d = dir ?: return
+        val start = synchronized(loadLock) { key !in failed && loading.add(key) }
+        if (!start) return
+        scope.launch {
+            try {
+                decodeGate.withPermit {
+                    val f = File(d, "s$n.webp")
+                    val bmp = if (f.exists()) {
+                        BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply {
+                            inPreferredConfig = Bitmap.Config.RGB_565
+                            inSampleSize = LODS[lod]
+                        })
+                    } else null
+                    if (bmp != null) {
+                        cache.put(key, bmp)
+                        decodeVer++
+                    } else {
+                        synchronized(loadLock) { failed.add(key) }
                     }
-                } finally {
-                    synchronized(lock) { loading.remove(n) }
                 }
+            } finally {
+                synchronized(loadLock) { loading.remove(key) }
             }
         }
+    }
+
+    /**
+     * Lembar [n] sebagai bitmap. Ukuran per thumbnail = lebar bitmap / PER_ROW (tergantung tingkat resolusi).
+     * Jika tingkat yang diminta belum siap, dipakai tingkat lain dari lembar yang sama (supaya tidak kosong sesaat);
+     * null hanya jika lembar belum pernah didekode.
+     */
+    fun sheet(n: Int, lod: Int): Bitmap? {
+        if (buildSheet == n) building?.let { return it }
+        cache.get(n * 4 + lod)?.let { return it }
+        ensure(n, lod)
+        for (o in 0..2) if (o != lod) cache.get(n * 4 + o)?.let { return it }
         return null
     }
 
@@ -160,12 +183,20 @@ object ThumbSheets {
         val f = File(d, "index.bin")
         if (f.exists()) {
             try {
+                var ok = false
                 DataInputStream(f.inputStream().buffered()).use { s ->
-                    if (s.readInt() == 1) {
+                    // versi 2 menyimpan ukuran thumbnail; versi/ukuran lain (cache lama) dibuang dan dibuat ulang
+                    if (s.readInt() == 2 && s.readInt() == CELL) {
                         nextEntry = s.readInt()
                         val n = s.readInt()
                         repeat(n) { index[s.readLong()] = s.readInt() }
+                        ok = true
                     }
+                }
+                if (!ok) {
+                    index.clear()
+                    nextEntry = 0
+                    d.listFiles()?.forEach { it.delete() }
                 }
             } catch (e: Exception) {
                 index.clear()
@@ -221,8 +252,12 @@ object ThumbSheets {
         }
         building = bmp ?: Bitmap.createBitmap(SHEET_PX, SHEET_PX, Bitmap.Config.ARGB_8888)
         buildSheet = sheet
-        cache.remove(sheet)
-        failed.remove(sheet)
+        dropSheet(sheet)
+    }
+
+    private fun dropSheet(n: Int) {
+        for (o in 0..2) cache.remove(n * 4 + o)
+        synchronized(loadLock) { for (o in 0..2) failed.remove(n * 4 + o) }
     }
 
     /** Tulis lembar yang sedang dibuat dan index ke penyimpanan. Dipanggil dalam lock. */
@@ -235,13 +270,13 @@ object ThumbSheets {
                 tmp.outputStream().use { b.compress(Bitmap.CompressFormat.WEBP_LOSSY, 72, it) }
                 tmp.renameTo(File(d, "s$buildSheet.webp"))
             } catch (e: Exception) { /* abaikan: entri dibuat ulang di sesi berikutnya */ }
-            cache.remove(buildSheet)
-            failed.remove(buildSheet)
+            dropSheet(buildSheet)
         }
         try {
             val tmp = File(d, "index.tmp")
             DataOutputStream(tmp.outputStream().buffered()).use { s ->
-                s.writeInt(1)
+                s.writeInt(2)
+                s.writeInt(CELL)
                 s.writeInt(nextEntry)
                 val snapshot = index.entries.toList()
                 s.writeInt(snapshot.size)

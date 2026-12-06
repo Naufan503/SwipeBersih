@@ -59,7 +59,7 @@ import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /** Batas zoom-out grid (jumlah kolom). Naikkan jika ingin lebih rapat. */
-const val MaxCols = 40
+const val MaxCols = 60
 
 /**
  * Sampai sebanyak ini kolom, ketuk media = buka. Di atasnya (grid rapat) tile tidak bisa dibuka:
@@ -579,10 +579,13 @@ fun MediaTab(
     onClip: (List<Media>, Boolean) -> Unit,
     favs: Set<String>,
     onFav: (List<Media>) -> Unit,
+    separators: Boolean = true,
+    onSeparators: (Boolean) -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState()
 ) {
     val selection = remember { SelectionState() }
     SelectionPrune(selection, items)
+    var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         ScreenBar(
             if (selection.active) "${selection.keys.size} dipilih" else title,
@@ -590,11 +593,21 @@ fun MediaTab(
         ) {
             if (selection.active) SelectionActions(selection, items, onErase, onClip, favs, onFav) else SwipeButton(onSwipe)
             SelectButton(selection, items)
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Tampilan") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Pembatas tanggal") },
+                        leadingIcon = { Checkbox(checked = separators, onCheckedChange = null) },
+                        onClick = { onSeparators(!separators); menu = false }
+                    )
+                }
+            }
         }
         if (items.isEmpty()) {
             Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Tidak ada media") }
         } else {
-            MediaGrid(items, headers = true, showSize = false, colsF = colsF, onOpen = onOpen, selection = selection,
+            MediaGrid(items, headers = separators, showSize = false, colsF = colsF, onOpen = onOpen, selection = selection,
                 modifier = Modifier.weight(1f).fillMaxWidth(), favs = favs, state = gridState)
         }
     }
