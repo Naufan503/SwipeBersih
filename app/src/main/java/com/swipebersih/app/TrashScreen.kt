@@ -21,7 +21,7 @@ import coil.compose.AsyncImage
 @Composable
 fun TrashScreen(
     items: List<Media>,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onRestore: (Set<String>) -> Unit,
     onDelete: (List<Media>) -> Unit
 ) {
@@ -31,10 +31,15 @@ fun TrashScreen(
     val target = items.filter { selected.isEmpty() || it.key in selected }
     val suffix = if (selected.isEmpty()) "semua" else "(${target.size})"
 
-    Column(Modifier.fillMaxSize().systemBarsPadding()) {
+    Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Kembali") }
-            Text("Akan dihapus: ${items.size} • ${sizeText(items.sumOf { it.size })}")
+            if (onBack != null) {
+                IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Kembali") }
+            } else {
+                Spacer(Modifier.width(16.dp))
+            }
+            Text("Akan dihapus: ${items.size} • ${sizeText(items.sumOf { it.size })}",
+                Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
         }
         Text("Ketuk untuk memilih", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
         LazyVerticalGrid(GridCells.Fixed(3), Modifier.weight(1f)) {

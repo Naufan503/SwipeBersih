@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -16,9 +17,17 @@ data class Media(
     val isVideo: Boolean,
     val folder: String,
     val date: Long, // milidetik
-    val size: Long
+    val size: Long,
+    val name: String = "",
+    val relPath: String = "",
+    val mime: String = "",
+    val durationMs: Long = 0,
+    val width: Int = 0,
+    val height: Int = 0
 ) {
     val key: String get() = uri.toString()
+    /** lebar / tinggi setelah orientasi; 0 jika tidak diketahui */
+    val ratio: Float get() = if (width > 0 && height > 0) width.toFloat() / height else 0f
 }
 
 enum class Group(val label: String) { ALL("Semua"), MONTH("Per bulan"), WEEK("Per minggu"), FOLDER("Per folder") }
@@ -30,25 +39,62 @@ enum class Sort(val label: String) {
 fun loadMedia(context: Context): List<Media> {
     val result = mutableListOf<Media>()
     fun query(base: Uri, isVideo: Boolean) {
-        val columns = arrayOf(
+        val basic = arrayOf(
             MediaStore.MediaColumns._ID,
             MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
             MediaStore.MediaColumns.DATE_TAKEN,
             MediaStore.MediaColumns.DATE_ADDED,
             MediaStore.MediaColumns.SIZE
         )
-        context.contentResolver.query(base, columns, null, null, null)?.use { c ->
-            while (c.moveToNext()) {
-                val taken = c.getLong(2)
-                result += Media(
-                    uri = ContentUris.withAppendedId(base, c.getLong(0)),
-                    isVideo = isVideo,
-                    folder = c.getString(1) ?: "Lainnya",
-                    date = if (taken > 0) taken else c.getLong(3) * 1000,
-                    size = c.getLong(4)
-                )
+        val extra = mutableListOf(
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.WIDTH,
+            MediaStore.MediaColumns.HEIGHT,
+            MediaStore.MediaColumns.ORIENTATION
+        )
+        if (isVideo) extra += MediaStore.MediaColumns.DURATION
+
+        // Jika kolom tambahan tidak didukung di perangkat, ulangi dengan kolom dasar saja
+        fun read(full: Boolean): List<Media>? = try {
+            val projection = if (full) basic + extra else basic
+            val out = mutableListOf<Media>()
+            context.contentResolver.query(base, projection, null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val taken = c.getLong(2)
+                    var name = ""
+                    var rel = ""
+                    var mime = ""
+                    var w = 0
+                    var h = 0
+                    var dur = 0L
+                    if (full) {
+                        name = c.getString(5) ?: ""
+                        rel = c.getString(6) ?: ""
+                        mime = c.getString(7) ?: ""
+                        w = c.getInt(8)
+                        h = c.getInt(9)
+                        val orientation = c.getInt(10)
+                        if (orientation == 90 || orientation == 270) { val t = w; w = h; h = t }
+                        if (isVideo) dur = c.getLong(11)
+                    }
+                    out += Media(
+                        uri = ContentUris.withAppendedId(base, c.getLong(0)),
+                        isVideo = isVideo,
+                        folder = c.getString(1) ?: "Lainnya",
+                        date = if (taken > 0) taken else c.getLong(3) * 1000,
+                        size = c.getLong(4),
+                        name = name, relPath = rel, mime = mime,
+                        durationMs = dur, width = w, height = h
+                    )
+                }
             }
+            out
+        } catch (e: Exception) {
+            null
         }
+        result += read(true) ?: read(false) ?: emptyList()
     }
     query(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), false)
     query(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), true)
@@ -58,6 +104,26 @@ fun loadMedia(context: Context): List<Media> {
 private val locale = Locale("id", "ID")
 private val monthFormat = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
 private val dayFormat = DateTimeFormatter.ofPattern("d MMM yyyy", locale)
+private val headerFormat = DateTimeFormatter.ofPattern("EEEE '•' d MMM yyyy", locale)
+private val dateTimeFormat = DateTimeFormatter.ofPattern("EEEE, d MMM yyyy '•' HH:mm", locale)
+
+fun localDate(millis: Long): LocalDate =
+    Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
+
+/** Pembatas galeri: "Minggu • 6 Des 2026" */
+fun dayHeader(d: LocalDate): String = d.format(headerFormat)
+
+/** Judul viewer: "Minggu, 6 Des 2026 • 14:32" */
+fun dateTimeText(millis: Long): String =
+    Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(dateTimeFormat)
+
+fun durationText(ms: Long): String {
+    val total = ms / 1000
+    val h = total / 3600
+    val m = total % 3600 / 60
+    val sec = total % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+}
 
 fun groupName(m: Media, group: Group): String {
     val day = Instant.ofEpochMilli(m.date).atZone(ZoneId.systemDefault()).toLocalDate()
@@ -97,6 +163,22 @@ class Store(context: Context) {
     fun save(erase: Set<String>, keep: Set<String>) {
         prefs.edit().putStringSet("erase", erase.toSet()).putStringSet("keep", keep.toSet()).apply()
     }
+
+    private val rotPrefs = context.getSharedPreferences("preview_rot", Context.MODE_PRIVATE)
+
+    /** Rotasi preview (derajat, kelipatan 90). Hanya tampilan, file tidak diubah. */
+    fun rotation(key: String): Int = rotPrefs.getInt(key, 0)
+    fun setRotation(key: String, degrees: Int) {
+        rotPrefs.edit().apply { if (degrees == 0) remove(key) else putInt(key, degrees) }.apply()
+    }
+
+    var albumSeparators: Boolean
+        get() = prefs.getBoolean("albumSep", false)
+        set(v) { prefs.edit().putBoolean("albumSep", v).apply() }
+
+    var albumSort: String
+        get() = prefs.getString("albumSort", Sort.NEWEST.name) ?: Sort.NEWEST.name
+        set(v) { prefs.edit().putString("albumSort", v).apply() }
 
     var skipMarked: Boolean
         get() = prefs.getBoolean("skip", true)

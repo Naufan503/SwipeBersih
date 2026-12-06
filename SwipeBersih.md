@@ -1,4 +1,4 @@
-# SwipeBersih: catatan untuk update dan fix bug
+# Pilah (dulu SwipeBersih): catatan untuk update dan fix bug
 
 Status (6 Des 2026): sudah dicoba pemilik app dan berjalan normal. Checklist di bawah belum dicek satu per satu.
 
@@ -21,9 +21,14 @@ AGP 8.7.3, Kotlin 2.0.21, Gradle 8.9, JDK 17, Media3 1.5.1, Coil 2.7.0.
 |---|---|
 | MainActivity.kt | Izin media, setup Coil |
 | Data.kt | Query MediaStore, grouping, sort, Store (tanda) |
-| App.kt | Layar utama, keep/erase/undo, thumbnail, hapus permanen |
-| Viewer.kt | Swipe, zoom, video |
-| TrashScreen.kt | Panel Erase, restore, konfirmasi |
+| App.kt | Navigasi tab (Video, Foto, Album, Erase), state bersama, hapus permanen, salin/pindah |
+| Gallery.kt | Grid galeri (cubit zoom, pembatas hari), tab Foto/Video, daftar Album, isi Album |
+| Thumb.kt | Thumbnail kecil dari cache sistem (loadThumbnail), cache memori |
+| FullViewer.kt | Viewer layar penuh: pager, zoom, rotate foto, video (speed, repeat, landscape), info |
+| FileOps.kt | Salin, pindah, bagikan file; Clip |
+| Swipe.kt | Mode swipe keep/erase (SwipeScreen, dulu App.kt) |
+| Viewer.kt | Swipe, zoom, video untuk mode swipe |
+| TrashScreen.kt | Panel Erase (sekarang tab), restore, konfirmasi |
 
 ## Perilaku
 - SharedPreferences "marks": set URI `erase` dan `keep`, plus posisi tombol `right`.
@@ -56,3 +61,18 @@ Kirim juga file ini bersama ZIP kode terbaru.
 - 1.2 (belum di-build/dites): deretan thumbnail dipindah ke bawah, di atas tombol.
 - 1.3 (belum di-build/dites): tombol Skip (ikon + teks) di kiri atas thumbnail, status KEEP/ERASE sejajar di kanan; thumbnail tetap di atas tombol; info media (tanggal • size / perangkat dari EXIF / resolusi, durasi, fps) di baris paling bawah sejajar tombol, pindah sisi mengikuti tombol; tombol pindah sisi (swap) dipindah ke header. Info.kt baru. Perangkat kosong untuk video.
 - 1.4 (belum di-build/dites): urutan info jadi tanggal • size, resolusi, perangkat; tombol bawah 60dp→68dp; tombol Swap dipindah dari header ke samping Skip (lebar sama, 100dp); teks perangkat yang tidak muat berjalan sendiri (diam 1,5 detik, geser, balik) dan bisa digeser jari; garis pembatas info gelap tipis, dekat warna latar tapi tetap terlihat (0xFF383838, 1dp).
+- 2.0 (belum di-build/dites): mode galeri. Tab bawah Video, Foto, Album, Erase. Foto/Video: semua media, pembatas "Hari • tanggal", durasi di thumbnail video. Album: daftar folder dengan thumbnail terbaru; isi album tanpa pembatas, menu kanan atas untuk urut (tanggal/ukuran), pembatas tanggal, ukuran tampil di thumbnail saat urut ukuran. Cubit dua jari di grid: 1 sampai 40 kolom (MaxCols di Gallery.kt), thumbnail kecil dari cache sistem; 1 kolom = rasio asli. Viewer layar penuh: tap sembunyi/munculkan tombol, zoom, rotate foto (kelipatan 90, tersimpan di preview saja), tombol info, share, copy, cut, undo, erase. Video: speed (pitch tetap), repeat video/folder/off, tampilan landscape (HP tetap potret, UI hilang sendiri 3 detik). Copy/cut ditempel lewat ikon tempel di Album. Media yang ditandai Erase disembunyikan dari galeri. Mode swipe dibuka lewat tombol Swipe di tiap daftar.
+
+## Checklist tambahan 2.0 (belum dites)
+- [ ] Build berhasil (belum pernah dikompilasi)
+- [ ] Cubit zoom grid halus, zoom-out ke 40 kolom tidak lag dengan ribuan media
+- [ ] Rotate foto tersimpan setelah app ditutup
+- [ ] Video landscape: kontrol bisa disentuh, UI hilang sendiri
+- [ ] Repeat folder pindah ke video berikutnya
+- [ ] Salin dan pindah ke album lain (folder tujuan Download/lainnya bisa ditolak sistem)
+
+## Perubahan nama dan ikon (belum di-build/dites)
+- Nama aplikasi: Pilah. Package/applicationId tetap com.swipebersih.app agar tanda Keep/Erase lama tidak hilang.
+- Ikon baru: kartu foto miring + panah dua arah, monokrom (latar 0xFF202020). Adaptive icon + lapisan monochrome (tema ikon Android 13+) di res/drawable/ic_launcher_*.xml dan res/mipmap-anydpi/.
+- Artefak workflow: Pilah-apk.
+- [ ] Cek ikon di launcher (bulat, kotak, tema ikon)
