@@ -85,7 +85,7 @@ object ThumbCache {
     }
 }
 
-private val loadGate = Semaphore(4)
+internal val loadGate = Semaphore(4)
 
 /**
  * [px] = lebar kotak di layar (piksel). [heightPx] diisi jika kotak tidak persegi (mode 1 kolom).

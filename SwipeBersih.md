@@ -22,7 +22,7 @@ AGP 8.7.3, Kotlin 2.0.21, Gradle 8.9, JDK 17, Media3 1.5.1, Coil 2.7.0.
 | MainActivity.kt | Izin media, setup Coil |
 | Data.kt | Query MediaStore, grouping, sort, Store (tanda) |
 | App.kt | Navigasi tab (Video, Foto, Album, Erase), state bersama, hapus permanen, salin/pindah |
-| Gallery.kt | Grid galeri (cubit zoom, pembatas hari), tab Foto/Video, daftar Album, isi Album |
+| Gallery.kt | Grid galeri (cubit zoom, pembatas hari), penanda foto terakhir (grid biasa), LastViewed, tab Foto/Video, daftar Album, isi Album |
 | Thumb.kt | Thumbnail kecil dari cache sistem (loadThumbnail), cache memori |
 | FullViewer.kt | Viewer layar penuh: pager, zoom, rotate foto, video (speed, repeat, landscape), info |
 | FileOps.kt | Salin, pindah, bagikan file; Clip |
@@ -65,3 +65,8 @@ Kirim juga file ini bersama ZIP kode terbaru.
 - [ ] Cek: tahan 1 detik di 8, 20, dan 60 kolom (tile ke tengah, berhenti di 7 kolom)
 - [ ] Cek: ceklis tanggal di grid biasa dan grid rapat, termasuk seret antar tanggal dan scroll tepi
 - [ ] Cek: tampilan 8-12 kolom (lembar 96px diperbesar) cukup jelas sebagai siluet dan tidak berkedip
+- Update 9 (belum di-build/dites): fokus-zoom (tahan 1 detik, zoom otomatis) diganti kaca pembesar. Di grid rapat (8 kolom ke atas), tahan 600 ms (LensHoldMs) di satu tile: tile lain digelapkan, petunjuk "Pilih foto yang dituju" di atas, kaca pembesar berpusat di tile itu (digeser seperlunya supaya tidak keluar layar) berisi n x n tile tetangga dengan urutan grid tetap (Lens, lensCells, lensN di CoarseGrid.kt; n = 7 mulai 34 kolom, 5 di bawahnya; tile di dekat tepi membuat kotak bergeser, bukan kosong; garis tipis di batas hari). Thumbnail kaca pembesar dimuat tajam lewat ThumbCache (cadangan buram dari lembar mini). Dua cara pilih: tahan terus lalu geser jempol (border tile yang akan dipilih mengikuti, lepas = buka, lepas di luar kaca = tutup) atau lepas jari tanpa menggeser (kaca tetap, ketuk tile = buka, ketuk di luar atau Back = tutup). Foto dibuka langsung tanpa zoom lagi; jumlah kolom grid tidak berubah. Penanda foto terakhir dilihat: FullViewer melapor halaman terakhir (onPage) ke LastViewed, grid yang baru tampil setelah viewer ditutup mengambilnya sekali. Sampai MarkerXCols = 12 kolom: border tile berkedip 3x. Di atas 12 kolom: huruf X besar berpusat di tile (blok putih polos), diam 100 ms, mengecil dengan easing diikuti lingkaran yang berakhir mengelilingi tile, lalu memudar (drawMarkerX). Tile di luar layar digulirkan ke tengah dulu. Sentuhan menghentikan penanda. Kaca pembesar hanya di grid rapat; grid biasa (sampai 7 kolom) tetap ketuk = buka, tahan = select.
+- [ ] Cek: tahan 600 ms di 8, 20, 34, dan 60 kolom (ukuran 5x5 / 7x7, tile dekat tepi layar dan tepi grid, baris terakhir yang tidak penuh)
+- [ ] Cek: geser jempol dari tahan ke foto lalu lepas; lepas jari lalu ketuk foto; lepas di luar kaca = tutup; Back menutup
+- [ ] Cek: setelah foto dibuka lalu viewer ditutup, grid masih di jumlah kolom dan posisi semula
+- [ ] Cek: penanda terakhir dilihat di 5, 10, 13, 40 kolom, termasuk geser beberapa foto di viewer dan foto yang di luar layar

@@ -235,7 +235,8 @@ fun App() {
     if (v != null) {
         FullViewer(
             snapshot = v.list, startKey = v.startKey, existing = existing, erased = erased, store = store,
-            onClose = { viewer = null },
+            onClose = { LastViewed.commit(); viewer = null },
+            onPage = { LastViewed.report(it) },
             onErase = { m -> update(erased + m.key, kept - m.key) },
             onRestore = { k -> update(erased - k, kept) },
             favs = favs, onFav = { m -> toggleFav(listOf(m)) },
@@ -244,6 +245,9 @@ fun App() {
         )
         return
     }
+
+    // Penanda foto terakhir dilihat hanya berlaku untuk grid yang tampil tepat setelah viewer ditutup
+    LaunchedEffect(Unit) { LastViewed.clear() }
 
     // Item yang ditandai erase disembunyikan dari galeri (ada di tab Erase)
     val visible = remember(media, erased) { media.filter { it.key !in erased } }

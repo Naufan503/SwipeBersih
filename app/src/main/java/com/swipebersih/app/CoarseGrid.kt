@@ -5,6 +5,10 @@ import android.graphics.Rect as IRect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
@@ -39,7 +43,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.WeakHashMap
@@ -71,6 +80,12 @@ internal class CoarseLayout(
     val rows: Int
     val contentH: Float
 
+    /** Daftar baris yang berisi tile (tanpa pembatas hari), dipakai kaca pembesar. */
+    val tileRows = IntArray(cells.size + 1)
+    val ordOfRow = IntArray(cells.size + 1) { -1 }
+    var tileRowN = 0
+        private set
+
     init {
         var r = 0
         var y = 0f
@@ -81,6 +96,7 @@ internal class CoarseLayout(
                 y += headerH; r++; open = false
             } else if (!open || rowCount[r - 1] >= cols) {
                 rowTop[r] = y; rowFirst[r] = i; rowCount[r] = 1
+                ordOfRow[r] = tileRowN; tileRows[tileRowN++] = r
                 y += pitch; r++; open = true
             } else {
                 rowCount[r - 1]++
@@ -104,16 +120,19 @@ internal class CoarseLayout(
 
     fun cellAtY(y: Float): Int = if (rows == 0) 0 else rowFirst[rowAt(y)]
 
-    fun yOfCell(i: Int): Float {
-        if (rows == 0) return 0f
+    /** Baris yang memuat sel [i]. */
+    fun rowOfCell(i: Int): Int {
+        if (rows == 0) return 0
         var lo = 0
         var hi = rows - 1
         while (lo < hi) {
             val mid = (lo + hi + 1) ushr 1
             if (rowFirst[mid] <= i) lo = mid else hi = mid - 1
         }
-        return rowTop[lo]
+        return lo
     }
+
+    fun yOfCell(i: Int): Float = if (rows == 0) 0f else rowTop[rowOfCell(i)]
 
     /** Indeks sel tile di titik (x, y) koordinat isi, atau -1 (pembatas / celah luar / kosong). */
     fun tileAt(x: Float, y: Float): Int {
@@ -126,10 +145,150 @@ internal class CoarseLayout(
     }
 }
 
+/** Jumlah tile per sisi kaca pembesar: 7x7 di kolom terbanyak (MaxCols), mengecil sampai 5x5 di kolom sedikit. */
+internal fun lensN(cols: Int): Int = if (cols >= (OpenCols + 1 + MaxCols) / 2) 7 else 5
+
+/** Status kaca pembesar (tahan [LensHoldMs] di grid rapat). */
+internal class Lens {
+    var active by mutableStateOf(false)
+    /** posisi (0 until n*n) di kaca pembesar yang sedang disorot border, -1 = tidak ada */
+    var hover by mutableIntStateOf(-1)
+    /** naik tiap thumbnail tajam selesai dimuat (kaca pembesar menggambar ulang) */
+    var tick by mutableIntStateOf(0)
+    /** n*n indeks sel grid (urutan baris demi baris), -1 = kotak kosong */
+    var cells by mutableStateOf(IntArray(0))
+    var idx = -1
+    var n = 5
+    var left = 0f
+    var top = 0f
+    var size = 0f
+    var pad = 0f
+    val cell: Float get() = (size - 2f * pad) / n
+
+    /** Posisi kotak di kaca pembesar untuk titik layar (x, y), -1 jika di luar atau kotak kosong. */
+    fun cellAt(x: Float, y: Float): Int {
+        val gx = x - left - pad
+        val gy = y - top - pad
+        if (gx < 0f || gy < 0f) return -1
+        val cs = cell
+        val j = (gx / cs).toInt()
+        val i = (gy / cs).toInt()
+        if (j >= n || i >= n) return -1
+        val k = i * n + j
+        return if (cells.getOrElse(k) { -1 } >= 0) k else -1
+    }
+
+    fun close() { active = false; hover = -1 }
+}
+
+/**
+ * Tetangga tile [idx] dalam kotak n x n (urutan grid tetap utuh, tidak diacak): tile yang ditahan di tengah,
+ * bergeser kalau dekat tepi supaya kotak tetap penuh. Baris pembatas hari dilewati.
+ */
+internal fun lensCells(l: CoarseLayout, idx: Int, n: Int): IntArray {
+    val out = IntArray(n * n) { -1 }
+    val r = l.rowOfCell(idx)
+    val ord = l.ordOfRow[r]
+    if (ord < 0) return out
+    val col = idx - l.rowFirst[r]
+    val h = n / 2
+    val total = l.tileRowN
+    val o0 = (ord - h).coerceIn(0, (total - n).coerceAtLeast(0))
+    val c0 = (col - h).coerceIn(0, (l.cols - n).coerceAtLeast(0))
+    for (i in 0 until n) {
+        val o = o0 + i
+        if (o >= total) break
+        val lr = l.tileRows[o]
+        for (j in 0 until n) {
+            val c = c0 + j
+            if (c < l.rowCount[lr]) out[i * n + j] = l.rowFirst[lr] + c
+        }
+    }
+    return out
+}
+
+/** Lama animasi penanda foto terakhir dilihat (ms). */
+private const val MarkTotalMs = 1450f
+
+private class MarkPaints(val dp: Float) {
+    val fill = Paint().apply { style = Paint.Style.FILL; color = 0xFFFFFFFF.toInt() }
+    val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = 0xFF000000.toInt(); strokeCap = Paint.Cap.ROUND; strokeWidth = 6f * dp
+    }
+    val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = 0xFFFFFFFF.toInt(); strokeCap = Paint.Cap.ROUND; strokeWidth = 3.5f * dp
+    }
+}
+
+/**
+ * Penanda foto terakhir dilihat di atas [MarkerXCols] kolom: huruf X besar yang pusatnya tepat di foto itu,
+ * diam 100 ms, lalu mengecil diikuti lingkaran yang berakhir mengelilingi foto. Foto diberi blok putih polos.
+ * [t] = waktu sejak mulai (ms).
+ */
+private fun drawMarkerX(
+    nc: android.graphics.Canvas, p: MarkPaints, tx: Float, ty: Float, ts: Float, t: Float, w: Float, h: Float
+) {
+    val hold = 100f
+    val shrink = 650f
+    val linger = 300f
+    val fade = 350f
+    val cx = tx + ts / 2f
+    val cy = ty + ts / 2f
+    val endShow = hold + shrink + linger
+    val fadeA = if (t <= endShow) 1f else (1f - (t - endShow) / fade).coerceIn(0f, 1f)
+    // blok putih polos di foto (ukuran minimum supaya tetap kelihatan di 60 kolom)
+    val hs = maxOf(ts, 9f * p.dp) / 2f
+    p.fill.alpha = (fadeA * 235f).toInt()
+    nc.drawRect(cx - hs, cy - hs, cx + hs, cy + hs, p.fill)
+
+    val ringMin = maxOf(ts * 0.75f, 11f * p.dp)
+    // X: diam dulu 100 ms, lalu mengecil ke foto
+    val sp = ((t - hold) / shrink).coerceIn(0f, 1f)
+    val se = 1f - (1f - sp) * (1f - sp) * (1f - sp)
+    val armMax = maxOf(w, h) * 0.55f
+    val arm = armMax + (ringMin * 0.9f - armMax) * se
+    val xAlpha = if (t < hold + shrink) 1f else (1f - (t - hold - shrink) / (linger * 0.5f)).coerceIn(0f, 1f)
+    if (xAlpha > 0f) {
+        val d = arm * 0.70710678f
+        p.shadow.alpha = (xAlpha * 150f).toInt()
+        p.line.alpha = (xAlpha * 255f).toInt()
+        nc.drawLine(cx - d, cy - d, cx + d, cy + d, p.shadow)
+        nc.drawLine(cx - d, cy + d, cx + d, cy - d, p.shadow)
+        nc.drawLine(cx - d, cy - d, cx + d, cy + d, p.line)
+        nc.drawLine(cx - d, cy + d, cx + d, cy - d, p.line)
+    }
+    // lingkaran menyusul sedikit di belakang X, berakhir di foto
+    val rp = ((t - hold - 120f) / shrink).coerceIn(0f, 1f)
+    val re = 1f - (1f - rp) * (1f - rp) * (1f - rp)
+    val ringMax = maxOf(w, h) * 0.38f
+    val ringR = ringMax + (ringMin - ringMax) * re
+    val ringA = ((t - hold) / 120f).coerceIn(0f, 1f) * fadeA
+    if (ringA > 0f) {
+        p.shadow.alpha = (ringA * 150f).toInt()
+        p.line.alpha = (ringA * 255f).toInt()
+        nc.drawCircle(cx, cy, ringR, p.shadow)
+        nc.drawCircle(cx, cy, ringR, p.line)
+    }
+}
+
+/** Penanda foto terakhir dilihat sampai [MarkerXCols] kolom: border foto berkedip tiga kali. */
+private fun drawMarkerBlink(nc: android.graphics.Canvas, p: MarkPaints, tx: Float, ty: Float, ts: Float, t: Float) {
+    if (t >= 1200f || (t / 200f).toInt() % 2 != 0) return
+    val o = p.dp * 1.5f
+    p.shadow.alpha = 170
+    p.line.alpha = 255
+    nc.drawRect(tx - o, ty - o, tx + ts + o, ty + ts + o, p.shadow)
+    nc.drawRect(tx - o, ty - o, tx + ts + o, ty + ts + o, p.line)
+}
+
 /**
  * Grid rapat (lebih dari OpenCols kolom): satu Canvas, tanpa node per tile. Thumbnail diambil langsung
  * dari lembar thumbnail mini ([ThumbSheets]). Scroll, fling, cubit zoom, ketuk, tahan dan seret-pilih
  * dihitung sendiri dari posisi sentuhan.
+ *
+ * Tahan [LensHoldMs] di satu foto: muncul kaca pembesar (n x n foto di sekitarnya, urutan grid tetap, bukan zoom
+ * biasa), foto lain meredup. Pilih foto dengan menggeser jempol lalu lepas, atau lepas jari lalu ketuk fotonya.
+ * Foto langsung dibuka; setelah viewer ditutup grid tetap di jumlah kolom semula.
  */
 @Composable
 internal fun CoarseGrid(
@@ -143,8 +302,8 @@ internal fun CoarseGrid(
     onMarquee: (Rect?) -> Unit,
     blink: () -> Unit,
     days: DayGroups,
-    focus: FocusZoom,
-    onFocusBegin: (Int, Float) -> Unit
+    onOpen: (Media) -> Unit,
+    markKey: String?
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -162,19 +321,12 @@ internal fun CoarseGrid(
     val holder = remember { arrayOfNulls<CoarseLayout>(1) }
     if (holder[0] !== layout) {
         val old = holder[0]
-        val fi = if (focus.active) focus.index else -1
-        if (fi in cells.indices) {
-            // fokus-zoom: tile yang ditahan tetap di layar dan pelan-pelan meluncur ke tengah
-            val want = focus.fromY + ((heightPx - layout.ts) / 2f - focus.fromY) * focus.progress
-            scroll = (layout.yOfCell(fi) - want).coerceIn(0f, maxScroll(layout))
+        val anchor = if (old == null) {
+            GridAnchors.peek(gridState) ?: Snapshot.withoutReadObservation { gridState.firstVisibleItemIndex }
         } else {
-            val anchor = if (old == null) {
-                GridAnchors.peek(gridState) ?: Snapshot.withoutReadObservation { gridState.firstVisibleItemIndex }
-            } else {
-                old.cellAtY(Snapshot.withoutReadObservation { scroll })
-            }
-            scroll = layout.yOfCell(anchor.coerceIn(0, (cells.size - 1).coerceAtLeast(0))).coerceIn(0f, maxScroll(layout))
+            old.cellAtY(Snapshot.withoutReadObservation { scroll })
         }
+        scroll = layout.yOfCell(anchor.coerceIn(0, (cells.size - 1).coerceAtLeast(0))).coerceIn(0f, maxScroll(layout))
         holder[0] = layout
     }
     LaunchedEffect(layout) {
@@ -220,11 +372,34 @@ internal fun CoarseGrid(
             strokeCap = Paint.Cap.ROUND; color = 0xFFFFFFFF.toInt()
         }
     }
-    val focusPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF64B5F6.toInt() } }
-    val focusOuterPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xCCFFFFFF.toInt() } }
     val tmpRect = remember { RectF() }
-    val minStroke = with(density) { 1.5.dp.toPx() }
-    val maxStroke = with(density) { 4.dp.toPx() }
+    val markPaints = remember(density) { MarkPaints(density.density) }
+    val dimPaint = remember { Paint().apply { style = Paint.Style.FILL; color = 0xC7000000.toInt() } }
+    val lensBg = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = 0xFF141414.toInt() } }
+    val lensBlank = remember { Paint().apply { style = Paint.Style.FILL; color = 0xFF262626.toInt() } }
+    val lensFrame = remember(density) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = with(density) { 2.dp.toPx() }; color = 0xFFFFFFFF.toInt()
+        }
+    }
+    val hoverOuter = remember(density) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = with(density) { 6.dp.toPx() }; color = 0xCC000000.toInt()
+        }
+    }
+    val hoverPaint = remember(density) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = with(density) { 3.5.dp.toPx() }; color = 0xFFFFFFFF.toInt()
+        }
+    }
+    val sepPaint = remember(density) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = with(density) { 2.dp.toPx() }; color = 0xB3FFFFFF.toInt()
+        }
+    }
+    val lensPad = with(density) { 6.dp.toPx() }
+    val lensGap = with(density) { 1.5.dp.toPx() }
+    val lensRadius = with(density) { 14.dp.toPx() }
     val selPaint = remember { Paint().apply { color = 0x66FFFFFF } }
     val src = remember { IRect() }
     val dst = remember { RectF() }
@@ -238,6 +413,83 @@ internal fun CoarseGrid(
         selection.keys = if (days.state(d, now) == 2) now - ks.toSet() else now + ks
     }
 
+    // ---- kaca pembesar ----
+    val lens = remember { Lens() }
+    DisposableEffect(Unit) { onDispose { lens.close() } }
+
+    fun openLens(idx: Int, lay: CoarseLayout) {
+        val n = lensN(lay.cols)
+        val size = minOf(widthPx * 0.92f, heightPx * 0.62f)
+        val row = lay.rowOfCell(idx)
+        val cx = lay.left + (idx - lay.rowFirst[row]) * lay.pitch + lay.ts / 2f
+        val cy = lay.rowTop[row] - scroll + lay.ts / 2f
+        val margin = with(density) { 12.dp.toPx() }
+        val topMin = with(density) { 72.dp.toPx() } // ruang untuk petunjuk di atas
+        lens.n = n
+        lens.size = size
+        lens.pad = lensPad
+        // pusat kaca pembesar = pusat foto yang ditahan; digeser seperlunya supaya tidak keluar layar
+        lens.left = (cx - size / 2f).coerceIn(margin, (widthPx - size - margin).coerceAtLeast(margin))
+        lens.top = (cy - size / 2f).coerceIn(topMin, (heightPx - size - margin).coerceAtLeast(topMin))
+        lens.cells = lensCells(lay, idx, n)
+        lens.idx = idx
+        lens.hover = lens.cells.indexOf(idx)
+        lens.tick++
+        lens.active = true
+    }
+
+    /** Buka foto di kotak [k] kaca pembesar. */
+    fun openCell(k: Int) {
+        val m = (cells.getOrNull(lens.cells.getOrElse(k) { -1 }) as? TileCell)?.m
+        lens.close()
+        if (m != null) onOpen(m)
+    }
+
+    // thumbnail tajam untuk kotak di kaca pembesar, dari tengah ke luar (lembar mini hanya cadangan buram)
+    LaunchedEffect(lens.active, lens.idx) {
+        if (!lens.active) return@LaunchedEffect
+        val n = lens.n
+        val bucket = ThumbCache.bucketFor(lens.cell.roundToInt())
+        val c = lens.cells.indexOf(lens.idx)
+        val order = lens.cells.indices.filter { lens.cells[it] >= 0 }
+            .sortedBy { maxOf(abs(it / n - c / n), abs(it % n - c % n)) }
+        coroutineScope {
+            for (k in order) {
+                val m = (cells.getOrNull(lens.cells[k]) as? TileCell)?.m ?: continue
+                if (ThumbCache.exact(m.key, bucket) != null) continue
+                launch {
+                    val bmp = withContext(Dispatchers.IO) {
+                        loadGate.withPermit {
+                            ensureActive()
+                            ThumbCache.load(context, m, bucket, bucket)
+                        }
+                    }
+                    if (bmp != null) lens.tick++
+                }
+            }
+        }
+    }
+
+    // ---- penanda foto terakhir dilihat ----
+    val markIdx = remember(cells, markKey) {
+        if (markKey == null) -1 else cells.indexOfFirst { it is TileCell && it.m.key == markKey }
+    }
+    val markT = remember { Animatable(0f) }
+    var markOn by remember { mutableStateOf(false) }
+    LaunchedEffect(markIdx) {
+        if (markIdx < 0) return@LaunchedEffect
+        val l = holder[0] ?: layout
+        val y = l.yOfCell(markIdx)
+        // di luar layar: bawa ke tengah layar dulu
+        if (y - scroll < 0f || y - scroll + l.ts > heightPx) {
+            scroll = (y - (heightPx - l.ts) / 2f).coerceIn(0f, maxScroll(l))
+        }
+        markOn = true
+        markT.snapTo(0f)
+        markT.animateTo(MarkTotalMs, tween(MarkTotalMs.toInt(), easing = LinearEasing))
+        markOn = false
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
             Modifier.fillMaxSize()
@@ -245,7 +497,7 @@ internal fun CoarseGrid(
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        focus.cancel()
+                        markOn = false // sentuhan apa pun menghentikan penanda foto terakhir
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.changes.count { it.pressed } >= 2) {
@@ -258,17 +510,18 @@ internal fun CoarseGrid(
                         } while (event.changes.any { it.pressed })
                     }
                 }
-                // tahan 1 detik (tidak sedang select): tandai tile itu, grid zoom sendiri ke OpenCols kolom
+                // tahan LensHoldMs (tidak sedang select): kaca pembesar muncul di tengah foto itu.
+                // Jari tetap menempel lalu geser ke foto dan lepas = buka; jari dilepas tanpa geser = kaca tetap, ketuk fotonya.
                 .pointerInput(selecting) {
                     if (selecting) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val slop = viewConfiguration.touchSlop
-                        // tata letak terbaru (kolom berubah saat fokus-zoom, handler ini tidak boleh ikut dimulai ulang)
+                        // tata letak terbaru (handler ini tidak boleh ikut dimulai ulang saat kolom berubah)
                         val lay = holder[0] ?: layout
                         val idx = lay.tileAt(down.position.x, down.position.y + scroll)
                         var out = 0
-                        val res = withTimeoutOrNull(1000L) {
+                        val res = withTimeoutOrNull(LensHoldMs) {
                             while (out == 0) {
                                 val ev = awaitPointerEvent(PointerEventPass.Initial)
                                 if (ev.changes.count { it.pressed } > 1) {
@@ -283,12 +536,32 @@ internal fun CoarseGrid(
                         }
                         if (res == null && idx >= 0) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onFocusBegin(idx, lay.yOfCell(idx) - scroll)
+                            openLens(idx, lay)
                             // sisa sentuhan dihabiskan di sini supaya jari yang masih menempel tidak ikut menggulir
-                            do {
+                            var cur = down.position
+                            var far = 0f
+                            while (true) {
                                 val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                val ch = ev.changes.firstOrNull { it.id == down.id }
                                 ev.changes.forEach { it.consume() }
-                            } while (ev.changes.any { it.pressed })
+                                if (ch == null) break
+                                cur = ch.position
+                                far = maxOf(far, (cur - down.position).getDistance())
+                                if (far > slop * 2f) {
+                                    // sudah menggeser: border mengikuti jempol
+                                    val h = lens.cellAt(cur.x, cur.y)
+                                    if (h != lens.hover) {
+                                        lens.hover = h
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                                if (!ch.pressed) break
+                            }
+                            if (far > slop * 2f) {
+                                val h = lens.cellAt(cur.x, cur.y)
+                                if (h >= 0) openCell(h) else lens.close()
+                            }
+                            // tidak menggeser: kaca pembesar tetap terbuka, foto dipilih dengan ketukan
                         }
                     }
                 }
@@ -474,7 +747,7 @@ internal fun CoarseGrid(
                         onMarquee(null)
                     }
                 }
-                // ketuk (tahan 1 detik ditangani di atas: fokus-zoom)
+                // ketuk (tahan ditangani di atas: kaca pembesar)
                 .pointerInput(layout) {
                     var lastHintAt = 0L
                     detectTapGestures(
@@ -488,7 +761,7 @@ internal fun CoarseGrid(
                                     lastHintAt = now
                                     Toast.makeText(
                                         context,
-                                        "Tahan 1 detik pada foto untuk zoom otomatis, atau cubit sampai $OpenCols kolom",
+                                        "Tahan sebentar pada foto untuk kaca pembesar, atau cubit sampai $OpenCols kolom",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -503,8 +776,7 @@ internal fun CoarseGrid(
                 @Suppress("UNUSED_VARIABLE")
                 val redraw = ThumbSheets.decodeVer // berubah saat lembar baru siap didekode
                 val sel = selected
-                val fKey = focus.key
-                val fIdx = focus.index
+                val mt = if (markOn) markT.value else -1f
                 drawIntoCanvas { canvas ->
                     val nc = canvas.nativeCanvas
                     val l = layout
@@ -578,17 +850,17 @@ internal fun CoarseGrid(
                                     val key = (cells[idx] as? TileCell)?.m?.key
                                     if (key != null && key in sel) nc.drawRect(x, top, x + ts, top + ts, selPaint)
                                 }
-                                if (fKey != null && idx == fIdx && (cells[idx] as? TileCell)?.m?.key == fKey) {
-                                    val sw = (ts * 0.22f).coerceIn(minStroke, maxStroke)
-                                    focusPaint.strokeWidth = sw
-                                    focusOuterPaint.strokeWidth = minStroke * 0.8f
-                                    val out = sw / 2f
-                                    nc.drawRect(x - out, top - out, x + ts + out, top + ts + out, focusOuterPaint)
-                                    nc.drawRect(x + out, top + out, x + ts - out, top + ts - out, focusPaint)
-                                }
                             }
                         }
                         r++
+                    }
+                    // penanda foto terakhir dilihat (di atas semua tile)
+                    if (mt >= 0f && markIdx >= 0) {
+                        val mr = l.rowOfCell(markIdx)
+                        val tx = l.left + (markIdx - l.rowFirst[mr]) * l.pitch
+                        val ty = l.rowTop[mr] - sc
+                        if (cols > MarkerXCols) drawMarkerX(nc, markPaints, tx, ty, ts, mt, size.width, size.height)
+                        else drawMarkerBlink(nc, markPaints, tx, ty, ts, mt)
                     }
                 }
             }
@@ -619,6 +891,121 @@ internal fun CoarseGrid(
                     .padding(horizontal = 12.dp, vertical = 5.dp),
                 style = MaterialTheme.typography.labelSmall, color = Color.White
             )
+        }
+
+        if (lens.active) {
+            BackHandler { lens.close() }
+            Canvas(
+                Modifier.fillMaxSize().pointerInput(Unit) {
+                    // kaca pembesar sudah terbuka (jari dilepas): sentuh = sorot, lepas di foto = buka, lepas di luar = tutup
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        down.consume()
+                        var cur = down.position
+                        lens.hover = lens.cellAt(cur.x, cur.y)
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            ch.consume()
+                            cur = ch.position
+                            val h = lens.cellAt(cur.x, cur.y)
+                            if (h != lens.hover) {
+                                lens.hover = h
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            if (!ch.pressed) break
+                        }
+                        val h = lens.cellAt(cur.x, cur.y)
+                        if (h >= 0) openCell(h) else lens.close()
+                    }
+                }
+            ) {
+                @Suppress("UNUSED_VARIABLE")
+                val redraw = ThumbSheets.decodeVer + lens.tick // gambar ulang saat lembar / thumbnail tajam siap
+                val hov = lens.hover
+                drawIntoCanvas { canvas ->
+                    val nc = canvas.nativeCanvas
+                    nc.drawRect(0f, 0f, size.width, size.height, dimPaint)
+                    val n = lens.n
+                    val cs = lens.cell
+                    val pad = lens.pad
+                    val cellsArr = lens.cells
+                    tmpRect.set(lens.left, lens.top, lens.left + lens.size, lens.top + lens.size)
+                    nc.drawRoundRect(tmpRect, lensRadius, lensRadius, lensBg)
+                    val bucket = ThumbCache.bucketFor(cs.roundToInt())
+                    for (i in 0 until n) {
+                        for (j in 0 until n) {
+                            val ci = cellsArr.getOrElse(i * n + j) { -1 }
+                            val x = lens.left + pad + j * cs
+                            val y = lens.top + pad + i * cs
+                            dst.set(x + lensGap, y + lensGap, x + cs - lensGap, y + cs - lensGap)
+                            if (ci < 0) {
+                                nc.drawRect(dst, lensBlank)
+                                continue
+                            }
+                            val key = (cells.getOrNull(ci) as? TileCell)?.m?.key
+                            val hi = if (key != null) ThumbCache.exact(key, bucket) ?: ThumbCache.near(key, bucket) else null
+                            if (hi != null) {
+                                val sq = minOf(hi.width, hi.height)
+                                val sx = (hi.width - sq) / 2
+                                val sy = (hi.height - sq) / 2
+                                src.set(sx, sy, sx + sq, sy + sq)
+                                nc.drawBitmap(hi, src, dst, bmpPaint)
+                            } else {
+                                // cadangan: thumbnail mini dari lembar (buram) sampai yang tajam selesai dimuat
+                                val slot = slots.getOrElse(ci) { -2 }
+                                val sb = if (slot >= 0) ThumbSheets.sheet(slot / ThumbSheets.PER_SHEET, 0) else null
+                                if (sb != null) {
+                                    val cp = sb.width / ThumbSheets.PER_ROW
+                                    val pos = slot % ThumbSheets.PER_SHEET
+                                    val sx = (pos % ThumbSheets.PER_ROW) * cp
+                                    val sy = (pos / ThumbSheets.PER_ROW) * cp
+                                    src.set(sx, sy, sx + cp, sy + cp)
+                                    nc.drawBitmap(sb, src, dst, bmpPaint)
+                                } else {
+                                    nc.drawRect(dst, lensBlank)
+                                }
+                            }
+                        }
+                    }
+                    // garis tipis di batas hari (tidak ada pembatas tanggal di kaca pembesar)
+                    fun rowDay(i: Int): Int {
+                        for (j in 0 until n) {
+                            val ci = cellsArr.getOrElse(i * n + j) { -1 }
+                            if (ci >= 0) return days.dayOfCell.getOrElse(ci) { -1 }
+                        }
+                        return -1
+                    }
+                    for (i in 1 until n) {
+                        val d1 = rowDay(i - 1)
+                        val d2 = rowDay(i)
+                        if (d1 >= 0 && d2 >= 0 && d1 != d2) {
+                            val y = lens.top + pad + i * cs
+                            nc.drawLine(lens.left + pad, y, lens.left + lens.size - pad, y, sepPaint)
+                        }
+                    }
+                    nc.drawRoundRect(tmpRect, lensRadius, lensRadius, lensFrame)
+                    // border foto yang akan terpilih
+                    if (hov >= 0) {
+                        val hx = lens.left + pad + (hov % n) * cs
+                        val hy = lens.top + pad + (hov / n) * cs
+                        nc.drawRect(hx + lensGap, hy + lensGap, hx + cs - lensGap, hy + cs - lensGap, hoverOuter)
+                        nc.drawRect(hx + lensGap, hy + lensGap, hx + cs - lensGap, hy + cs - lensGap, hoverPaint)
+                    }
+                }
+            }
+            Column(
+                Modifier.align(Alignment.TopCenter).padding(top = 16.dp)
+                    .background(Color(0xCC202020), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Pilih foto yang dituju", color = Color.White, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Geser jempol lalu lepas, atau lepas jari lalu ketuk fotonya",
+                    color = Color(0xFFBDBDBD), style = MaterialTheme.typography.labelSmall
+                )
+            }
         }
     }
 }

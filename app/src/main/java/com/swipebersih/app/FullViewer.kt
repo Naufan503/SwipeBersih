@@ -120,7 +120,9 @@ fun FullViewer(
     favs: Set<String>,
     onFav: (Media) -> Unit,
     onCopy: (Media) -> Unit,
-    onCut: (Media) -> Unit
+    onCut: (Media) -> Unit,
+    /** Dipanggil tiap halaman berhenti di satu media (termasuk halaman awal): dipakai penanda foto terakhir dilihat. */
+    onPage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -154,6 +156,7 @@ fun FullViewer(
 
     val current = visible.getOrNull(pagerState.currentPage)
     val settledKey = visible.getOrNull(pagerState.settledPage)?.key
+    LaunchedEffect(settledKey) { settledKey?.let(onPage) }
 
     val player = remember { ExoPlayer.Builder(context).build().apply { playWhenReady = true } }
 

@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import java.time.LocalDate
@@ -63,10 +64,33 @@ const val MaxCols = 60
 
 /**
  * Sampai sebanyak ini kolom, ketuk media = buka. Di atasnya (grid rapat, mulai OpenCols + 1 = 8 kolom)
- * tile tidak bisa dibuka: hanya digambar ringan dari thumbnail mini (siluet). Cubit dulu sampai
- * OpenCols kolom atau kurang, atau tahan 1 detik di satu foto supaya grid zoom sendiri ke sana.
+ * ketukan biasa tidak membuka: tile hanya digambar ringan dari thumbnail mini. Untuk membuka foto di grid
+ * rapat, tahan [LensHoldMs] di satu foto: muncul kaca pembesar (lihat CoarseGrid.kt), lalu pilih fotonya.
  */
 const val OpenCols = 7
+
+/** Lama tahan di grid rapat sebelum kaca pembesar muncul. */
+const val LensHoldMs = 600L
+
+/**
+ * Di atas sebanyak ini kolom, penanda foto terakhir dilihat berupa huruf X + lingkaran yang mengecil.
+ * Sampai sebanyak ini kolom cukup border foto yang berkedip.
+ */
+const val MarkerXCols = 12
+
+/**
+ * Penanda foto terakhir yang dilihat di viewer. Viewer mengisi, grid yang baru tampil mengambilnya sekali
+ * (take) lalu memutar penandanya. Sisa yang tidak diambil dibersihkan App setelah layar utama tampil.
+ */
+internal object LastViewed {
+    private var latest: String? = null
+    private var pending: String? = null
+    fun report(key: String) { latest = key }
+    /** Dipanggil saat viewer ditutup: foto terakhir yang tampil jadi penanda untuk grid berikutnya. */
+    fun commit() { pending = latest; latest = null }
+    fun take(): String? { val k = pending; pending = null; return k }
+    fun clear() { pending = null; latest = null }
+}
 
 internal sealed interface Cell
 internal data class HeaderCell(val label: String, val id: String) : Cell
@@ -108,7 +132,6 @@ class SelectionState {
 }
 
 private val SelectBlue = Color(0xFF2196F3)
-private val FocusColor = Color(0xFF64B5F6)
 
 /**
  * Pengelompokan per hari (pembatas tanggal): memilih satu hari penuh atau rentang hari di mode select.
@@ -161,20 +184,6 @@ internal class DayGroups(cells: List<Cell>) {
 }
 
 /**
- * Fokus-zoom: tahan 1 detik di grid rapat. Tile yang ditahan ditandai border, grid zoom sendiri ke OpenCols
- * kolom dan di-scroll supaya tile itu meluncur ke tengah layar (siap diketuk).
- */
-internal class FocusZoom {
-    var key by mutableStateOf<String?>(null)
-    var active by mutableStateOf(false)
-    var index = -1
-    var fromY = 0f
-    var progress = 0f
-    var job: Job? = null
-    fun cancel() { job?.cancel(); job = null; active = false }
-}
-
-/**
  * Grid galeri. Cubit dua jari untuk mengubah jumlah kolom (1..MaxCols).
  * Thumbnail selalu diminta sebesar kotaknya di layar. Mode select: ketuk = pilih, geser atas-bawah = scroll,
  * geser kiri-kanan = drag selection (mulai dari item belum terpilih = memilih, dari item terpilih = melepas).
@@ -217,54 +226,9 @@ fun MediaGrid(
 
     val days = remember(cells) { DayGroups(cells) }
     val daysNow by rememberUpdatedState(days)
-    val focus = remember { FocusZoom() }
-    DisposableEffect(Unit) { onDispose { focus.cancel() } }
-    LaunchedEffect(selecting) { if (selecting) focus.key = null }
-    // border penanda hilang sendiri beberapa detik setelah zoom selesai
-    LaunchedEffect(focus.key, focus.active) {
-        if (focus.key != null && !focus.active) {
-            delay(4000)
-            focus.key = null
-        }
-    }
-
-    /** Tahan 1 detik di grid rapat: zoom otomatis ke OpenCols kolom sambil menggulir ke tile [idx]. */
-    fun beginFocus(idx: Int, fromY: Float) {
-        val k = (cells.getOrNull(idx) as? TileCell)?.m?.key ?: return
-        focus.cancel()
-        focus.key = k
-        focus.index = idx
-        focus.fromY = fromY
-        focus.progress = 0f
-        focus.active = true
-        val start = colsF.floatValue
-        val target = OpenCols.toFloat()
-        focus.job = scope.launch {
-            try {
-                val t0 = withFrameNanos { it }
-                while (true) {
-                    val now = withFrameNanos { it }
-                    val t = ((now - t0) / 800_000_000f).coerceIn(0f, 1f)
-                    val e = 1f - (1f - t) * (1f - t)
-                    focus.progress = e
-                    colsF.floatValue = start + (target - start) * e
-                    if (t >= 1f) break
-                }
-                colsF.floatValue = target
-            } finally {
-                focus.active = false
-            }
-            // grid biasa sudah tampil: gulir halus supaya tile yang ditahan ada di tengah layar
-            delay(150)
-            try {
-                val li = state.layoutInfo
-                val tile = li.viewportSize.width / OpenCols
-                state.animateScrollToItem(idx, -(li.viewportSize.height / 2 - tile / 2))
-            } catch (e: Exception) {
-                // abaikan: posisi tetap dekat tile
-            }
-        }
-    }
+    // penanda foto terakhir dilihat: sekali per kemunculan grid (setelah viewer ditutup)
+    val markKey = remember { LastViewed.take() }
+    val markBlink = remember { Animatable(0f) }
 
     BoxWithConstraints(modifier) {
         val gap = if (cols > 12) 1.dp else 2.dp
@@ -275,11 +239,29 @@ fun MediaGrid(
                 cells = cells, cols = cols, colsF = colsF, gridState = state, selection = selection,
                 widthPx = constraints.maxWidth.toFloat(), heightPx = constraints.maxHeight.toFloat(),
                 onMarquee = { marquee = it }, blink = { blink() },
-                days = days, focus = focus, onFocusBegin = { i, y -> beginFocus(i, y) }
+                days = days, onOpen = onOpen, markKey = markKey
             )
         } else {
         // kembali dari grid rapat: lanjut dari sel paling atas terakhir
-        LaunchedEffect(Unit) { GridAnchors.take(state)?.let { state.scrollToItem(it) } }
+        LaunchedEffect(Unit) {
+            GridAnchors.take(state)?.let { state.scrollToItem(it) }
+            // kembali dari viewer: bawa foto terakhir dilihat ke layar (jika di luar layar) lalu kedipkan border-nya
+            if (markKey != null) {
+                val mi = cells.indexOfFirst { it is TileCell && it.m.key == markKey }
+                if (mi >= 0) {
+                    snapshotFlow { state.layoutInfo.visibleItemsInfo.size }.first { it > 0 }
+                    val li = state.layoutInfo
+                    val vis = li.visibleItemsInfo.firstOrNull { it.index == mi }
+                    val inView = vis != null && vis.offset.y >= 0 && vis.offset.y + vis.size.height <= li.viewportSize.height
+                    if (!inView) {
+                        val tile = li.viewportSize.width / cols
+                        state.scrollToItem(mi, -(li.viewportSize.height / 2 - tile / 2))
+                    }
+                    delay(120)
+                    repeat(3) { markBlink.animateTo(1f, tween(120)); markBlink.animateTo(0f, tween(200)) }
+                }
+            }
+        }
         LazyVerticalGrid(
             columns = GridCells.Fixed(cols),
             state = state,
@@ -289,7 +271,6 @@ fun MediaGrid(
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        focus.cancel()
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.changes.count { it.pressed } >= 2) {
@@ -522,7 +503,7 @@ fun MediaGrid(
                                     lastHintAt = now
                                     Toast.makeText(
                                         context,
-                                        "Cubit dua jari sampai $OpenCols kolom atau kurang untuk membuka media",
+                                        "Tahan sebentar pada foto untuk kaca pembesar",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -598,7 +579,9 @@ fun MediaGrid(
                                 tint = Color(0xFFFFC107)
                             )
                         }
-                        if (m.key == focus.key) Box(Modifier.fillMaxSize().border(3.dp, FocusColor))
+                        if (m.key == markKey && markBlink.value > 0f) {
+                            Box(Modifier.fillMaxSize().border(3.dp, Color.White.copy(alpha = markBlink.value)))
+                        }
                         if (sel) {
                             val bw = if (cols > 12) 1.5.dp else 3.dp
                             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)).border(bw, Color.White))
