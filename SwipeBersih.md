@@ -70,3 +70,8 @@ Kirim juga file ini bersama ZIP kode terbaru.
 - [ ] Cek: geser jempol dari tahan ke foto lalu lepas; lepas jari lalu ketuk foto; lepas di luar kaca = tutup; Back menutup
 - [ ] Cek: setelah foto dibuka lalu viewer ditutup, grid masih di jumlah kolom dan posisi semula
 - [ ] Cek: penanda terakhir dilihat di 5, 10, 13, 40 kolom, termasuk geser beberapa foto di viewer dan foto yang di luar layar
+- Update 10 (belum di-build/dites): kaca pembesar dibuka dengan ketuk (bukan tahan 600 ms; LensHoldMs dihapus). Ketuk di mode select tetap memilih. Bug penanda foto terakhir diperbaiki: markKey di MediaGrid sekarang state yang di-null-kan setelah penanda selesai, disentuh, atau jumlah kolom berubah, jadi tidak diputar ulang (kedip + gulir ke foto itu) tiap grid berpindah antara grid rapat dan grid biasa saat cubit.
+- [ ] Cek: ketuk foto di grid rapat membuka kaca; ketuk foto di kaca membuka viewer; ketuk di luar kaca / Back menutup
+- [ ] Cek: buka foto, kembali, penanda main sekali; cubit dari rapat ke 7 kolom tidak memunculkan kedip foto terakhir atau gulir otomatis
+- Update 11 (belum di-build/dites): fix grid rapat (CoarseGrid) menimpa panel di atasnya: Canvas tidak memotong gambar di luar batas, jadi baris yang separuh tergulir ke atas tergambar di atas ScreenBar. Box terluar CoarseGrid sekarang clipToBounds.
+- [ ] Cek: scroll pelan di grid rapat (8-60 kolom), baris paling atas terpotong rapi di bawah panel; penanda X tidak keluar dari area grid

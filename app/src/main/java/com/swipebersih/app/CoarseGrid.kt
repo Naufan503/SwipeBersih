@@ -30,6 +30,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -148,7 +149,7 @@ internal class CoarseLayout(
 /** Jumlah tile per sisi kaca pembesar: 7x7 di kolom terbanyak (MaxCols), mengecil sampai 5x5 di kolom sedikit. */
 internal fun lensN(cols: Int): Int = if (cols >= (OpenCols + 1 + MaxCols) / 2) 7 else 5
 
-/** Status kaca pembesar (tahan [LensHoldMs] di grid rapat). */
+/** Status kaca pembesar (muncul saat satu foto diketuk di grid rapat). */
 internal class Lens {
     var active by mutableStateOf(false)
     /** posisi (0 until n*n) di kaca pembesar yang sedang disorot border, -1 = tidak ada */
@@ -286,8 +287,8 @@ private fun drawMarkerBlink(nc: android.graphics.Canvas, p: MarkPaints, tx: Floa
  * dari lembar thumbnail mini ([ThumbSheets]). Scroll, fling, cubit zoom, ketuk, tahan dan seret-pilih
  * dihitung sendiri dari posisi sentuhan.
  *
- * Tahan [LensHoldMs] di satu foto: muncul kaca pembesar (n x n foto di sekitarnya, urutan grid tetap, bukan zoom
- * biasa), foto lain meredup. Pilih foto dengan menggeser jempol lalu lepas, atau lepas jari lalu ketuk fotonya.
+ * Ketuk satu foto: muncul kaca pembesar (n x n foto di sekitarnya, urutan grid tetap, bukan zoom
+ * biasa), foto lain meredup. Pilih foto dengan mengetuknya, atau sentuh kaca lalu geser jempol dan lepas.
  * Foto langsung dibuka; setelah viewer ditutup grid tetap di jumlah kolom semula.
  */
 @Composable
@@ -303,7 +304,8 @@ internal fun CoarseGrid(
     blink: () -> Unit,
     days: DayGroups,
     onOpen: (Media) -> Unit,
-    markKey: String?
+    markKey: String?,
+    onMarkDone: () -> Unit
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -477,7 +479,10 @@ internal fun CoarseGrid(
     val markT = remember { Animatable(0f) }
     var markOn by remember { mutableStateOf(false) }
     LaunchedEffect(markIdx) {
-        if (markIdx < 0) return@LaunchedEffect
+        if (markIdx < 0) {
+            if (markKey != null) onMarkDone()
+            return@LaunchedEffect
+        }
         val l = holder[0] ?: layout
         val y = l.yOfCell(markIdx)
         // di luar layar: bawa ke tengah layar dulu
@@ -488,9 +493,12 @@ internal fun CoarseGrid(
         markT.snapTo(0f)
         markT.animateTo(MarkTotalMs, tween(MarkTotalMs.toInt(), easing = LinearEasing))
         markOn = false
+        onMarkDone()
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    // clipToBounds: Canvas tidak memotong gambarnya sendiri, tanpa ini baris yang separuh tergulir ke atas
+    // menimpa panel di atas grid (juga tanda X / lingkaran penanda yang melewati batas)
+    Box(Modifier.fillMaxSize().clipToBounds().background(Color.Black)) {
         Box(
             Modifier.fillMaxSize()
                 // cubit dua jari: ubah jumlah kolom
@@ -498,6 +506,7 @@ internal fun CoarseGrid(
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         markOn = false // sentuhan apa pun menghentikan penanda foto terakhir
+                        onMarkDone()
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.changes.count { it.pressed } >= 2) {
@@ -508,61 +517,6 @@ internal fun CoarseGrid(
                                 event.changes.forEach { it.consume() }
                             }
                         } while (event.changes.any { it.pressed })
-                    }
-                }
-                // tahan LensHoldMs (tidak sedang select): kaca pembesar muncul di tengah foto itu.
-                // Jari tetap menempel lalu geser ke foto dan lepas = buka; jari dilepas tanpa geser = kaca tetap, ketuk fotonya.
-                .pointerInput(selecting) {
-                    if (selecting) return@pointerInput
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        val slop = viewConfiguration.touchSlop
-                        // tata letak terbaru (handler ini tidak boleh ikut dimulai ulang saat kolom berubah)
-                        val lay = holder[0] ?: layout
-                        val idx = lay.tileAt(down.position.x, down.position.y + scroll)
-                        var out = 0
-                        val res = withTimeoutOrNull(LensHoldMs) {
-                            while (out == 0) {
-                                val ev = awaitPointerEvent(PointerEventPass.Initial)
-                                if (ev.changes.count { it.pressed } > 1) {
-                                    out = 3
-                                } else {
-                                    val ch = ev.changes.firstOrNull { it.id == down.id }
-                                    if (ch == null || !ch.pressed) out = 1
-                                    else if ((ch.position - down.position).getDistance() > slop) out = 2
-                                }
-                            }
-                            out
-                        }
-                        if (res == null && idx >= 0) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            openLens(idx, lay)
-                            // sisa sentuhan dihabiskan di sini supaya jari yang masih menempel tidak ikut menggulir
-                            var cur = down.position
-                            var far = 0f
-                            while (true) {
-                                val ev = awaitPointerEvent(PointerEventPass.Initial)
-                                val ch = ev.changes.firstOrNull { it.id == down.id }
-                                ev.changes.forEach { it.consume() }
-                                if (ch == null) break
-                                cur = ch.position
-                                far = maxOf(far, (cur - down.position).getDistance())
-                                if (far > slop * 2f) {
-                                    // sudah menggeser: border mengikuti jempol
-                                    val h = lens.cellAt(cur.x, cur.y)
-                                    if (h != lens.hover) {
-                                        lens.hover = h
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                }
-                                if (!ch.pressed) break
-                            }
-                            if (far > slop * 2f) {
-                                val h = lens.cellAt(cur.x, cur.y)
-                                if (h >= 0) openCell(h) else lens.close()
-                            }
-                            // tidak menggeser: kaca pembesar tetap terbuka, foto dipilih dengan ketukan
-                        }
                     }
                 }
                 // mode select: seret kiri-kanan = kotak seleksi
@@ -747,23 +701,18 @@ internal fun CoarseGrid(
                         onMarquee(null)
                     }
                 }
-                // ketuk (tahan ditangani di atas: kaca pembesar)
+                // ketuk: pilih (mode select) atau buka kaca pembesar di tengah foto yang diketuk
                 .pointerInput(layout) {
-                    var lastHintAt = 0L
                     detectTapGestures(
                         onTap = { p ->
                             if (selection.active) {
                                 keyOf(layout.tileAt(p.x, p.y + scroll))?.let { selection.toggle(it) }
                             } else {
-                                blink()
-                                val now = System.currentTimeMillis()
-                                if (now - lastHintAt > 2500L) {
-                                    lastHintAt = now
-                                    Toast.makeText(
-                                        context,
-                                        "Tahan sebentar pada foto untuk kaca pembesar, atau cubit sampai $OpenCols kolom",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                val lay = holder[0] ?: layout
+                                val idx = lay.tileAt(p.x, p.y + scroll)
+                                if (idx >= 0) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    openLens(idx, lay)
                                 }
                             }
                         }
@@ -1002,7 +951,7 @@ internal fun CoarseGrid(
             ) {
                 Text("Pilih foto yang dituju", color = Color.White, style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Geser jempol lalu lepas, atau lepas jari lalu ketuk fotonya",
+                    "Ketuk fotonya, atau sentuh lalu geser jempol dan lepas",
                     color = Color(0xFFBDBDBD), style = MaterialTheme.typography.labelSmall
                 )
             }

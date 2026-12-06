@@ -65,12 +65,9 @@ const val MaxCols = 60
 /**
  * Sampai sebanyak ini kolom, ketuk media = buka. Di atasnya (grid rapat, mulai OpenCols + 1 = 8 kolom)
  * ketukan biasa tidak membuka: tile hanya digambar ringan dari thumbnail mini. Untuk membuka foto di grid
- * rapat, tahan [LensHoldMs] di satu foto: muncul kaca pembesar (lihat CoarseGrid.kt), lalu pilih fotonya.
+ * rapat, ketuk satu foto: muncul kaca pembesar (lihat CoarseGrid.kt), lalu pilih fotonya.
  */
 const val OpenCols = 7
-
-/** Lama tahan di grid rapat sebelum kaca pembesar muncul. */
-const val LensHoldMs = 600L
 
 /**
  * Di atas sebanyak ini kolom, penanda foto terakhir dilihat berupa huruf X + lingkaran yang mengecil.
@@ -217,6 +214,7 @@ fun MediaGrid(
     var prevCols by remember { mutableIntStateOf(cols) }
     LaunchedEffect(cols) {
         if (prevCols > OpenCols && cols <= OpenCols) blink()
+        if (cols != prevCols) markKey = null
         prevCols = cols
     }
     val selecting = selection.active
@@ -227,7 +225,9 @@ fun MediaGrid(
     val days = remember(cells) { DayGroups(cells) }
     val daysNow by rememberUpdatedState(days)
     // penanda foto terakhir dilihat: sekali per kemunculan grid (setelah viewer ditutup)
-    val markKey = remember { LastViewed.take() }
+    // hanya diputar sekali: setelah selesai / disentuh / kolom diubah, markKey jadi null supaya tidak berulang
+    // saat grid berpindah antara grid rapat dan grid biasa
+    var markKey by remember { mutableStateOf(LastViewed.take()) }
     val markBlink = remember { Animatable(0f) }
 
     BoxWithConstraints(modifier) {
@@ -239,7 +239,7 @@ fun MediaGrid(
                 cells = cells, cols = cols, colsF = colsF, gridState = state, selection = selection,
                 widthPx = constraints.maxWidth.toFloat(), heightPx = constraints.maxHeight.toFloat(),
                 onMarquee = { marquee = it }, blink = { blink() },
-                days = days, onOpen = onOpen, markKey = markKey
+                days = days, onOpen = onOpen, markKey = markKey, onMarkDone = { markKey = null }
             )
         } else {
         // kembali dari grid rapat: lanjut dari sel paling atas terakhir
@@ -260,6 +260,7 @@ fun MediaGrid(
                     delay(120)
                     repeat(3) { markBlink.animateTo(1f, tween(120)); markBlink.animateTo(0f, tween(200)) }
                 }
+                markKey = null
             }
         }
         LazyVerticalGrid(
@@ -271,6 +272,7 @@ fun MediaGrid(
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        markKey = null // sentuhan apa pun menghentikan penanda foto terakhir
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.changes.count { it.pressed } >= 2) {
