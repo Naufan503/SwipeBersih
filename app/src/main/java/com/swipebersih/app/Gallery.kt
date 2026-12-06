@@ -56,6 +56,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.ln
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
@@ -287,7 +289,7 @@ fun MediaGrid(
                             if (event.changes.count { it.pressed } >= 2) {
                                 val zoom = event.calculateZoom()
                                 if (zoom != 1f) {
-                                    colsF.floatValue = (colsF.floatValue / zoom).coerceIn(1f, MaxCols.toFloat())
+                                    colsF.floatValue = pinchedCols(colsF.floatValue, zoom, MaxCols.toFloat())
                                 }
                                 event.changes.forEach { it.consume() }
                             }
@@ -784,18 +786,51 @@ fun SelectionPrune(selection: SelectionState, items: List<Media>) {
     BackHandler(enabled = selection.active) { selection.exit() }
 }
 
+/**
+ * Cubit grid: jumlah kolom berubah mengikuti jarak jari dalam skala logaritmik, tapi lajunya dikalikan
+ * bobot yang turun dari 1,7 (1 kolom) ke 0,45 (kolom maksimum). Di kolom sedikit cubit terasa ringan,
+ * di kolom banyak tidak melompat jauh hanya karena jari bergeser sedikit.
+ */
+fun pinchedCols(cols: Float, zoom: Float, maxCols: Float): Float {
+    if (zoom <= 0f) return cols
+    val span = ln(maxCols).coerceAtLeast(0.01f)
+    val u = (ln(cols.coerceAtLeast(1f)) / span).coerceIn(0f, 1f)
+    val w = 1.7f - 1.25f * u
+    return (cols * exp(-ln(zoom) * w)).coerceIn(1f, maxCols)
+}
+
+/** Tombol urutan, terpisah dari menu titik tiga. */
+@Composable
+fun SortButton(sort: Sort, onSort: (Sort) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Default.Sort, "Urutkan") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Sort.entries.forEach { s ->
+                DropdownMenuItem(
+                    text = { Text(s.label) },
+                    leadingIcon = { if (s == sort) Icon(Icons.Default.Check, null) else Spacer(Modifier.size(24.dp)) },
+                    onClick = { open = false; onSort(s) }
+                )
+            }
+        }
+    }
+}
+
 /** Tab Foto dan Video: semua media satu jenis, dipisah per hari. */
 @Composable
 fun MediaTab(
     title: String,
     items: List<Media>,
     colsF: MutableFloatState,
-    onOpen: (Media) -> Unit,
+    onOpen: (List<Media>, Media) -> Unit,
     onSwipe: () -> Unit,
     onErase: (List<Media>) -> Unit,
     onClip: (List<Media>, Boolean) -> Unit,
     favs: Set<String>,
     onFav: (List<Media>) -> Unit,
+    sort: Sort = Sort.NEWEST,
+    onSort: (Sort) -> Unit = {},
     separators: Boolean = true,
     onSeparators: (Boolean) -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState()
@@ -803,6 +838,9 @@ fun MediaTab(
     val selection = remember { SelectionState() }
     SelectionPrune(selection, items)
     var menu by remember { mutableStateOf(false) }
+    val sorted = remember(items, sort) { items.sortedFor(sort) }
+    val dateSort = sort == Sort.NEWEST || sort == Sort.OLDEST
+    val bySize = sort == Sort.LARGEST || sort == Sort.SMALLEST
     Column(Modifier.fillMaxSize()) {
         ScreenBar(
             if (selection.active) "${selection.keys.size} dipilih" else title,
@@ -810,12 +848,14 @@ fun MediaTab(
         ) {
             if (selection.active) SelectionActions(selection, items, onErase, onClip, favs, onFav) else SwipeButton(onSwipe)
             SelectButton(selection, items)
+            SortButton(sort, onSort)
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Tampilan") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Pembatas tanggal") },
-                        leadingIcon = { Checkbox(checked = separators, onCheckedChange = null) },
+                        text = { Text(if (dateSort) "Pembatas tanggal" else "Pembatas tanggal (urut tanggal saja)") },
+                        enabled = dateSort,
+                        leadingIcon = { Checkbox(checked = separators, onCheckedChange = null, enabled = dateSort) },
                         onClick = { onSeparators(!separators); menu = false }
                     )
                 }
@@ -824,7 +864,8 @@ fun MediaTab(
         if (items.isEmpty()) {
             Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Tidak ada media") }
         } else {
-            MediaGrid(items, headers = separators, showSize = false, colsF = colsF, onOpen = onOpen, selection = selection,
+            MediaGrid(sorted, headers = separators && dateSort, showSize = bySize, colsF = colsF,
+                onOpen = { m -> onOpen(sorted, m) }, selection = selection,
                 modifier = Modifier.weight(1f).fillMaxWidth(), favs = favs, state = gridState)
         }
     }
@@ -901,7 +942,7 @@ fun AlbumList(
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         if (event.changes.count { it.pressed } >= 2) {
                             val zoom = event.calculateZoom()
-                            if (zoom != 1f) colsF.floatValue = (colsF.floatValue / zoom).coerceIn(1f, MaxAlbumCols.toFloat())
+                            if (zoom != 1f) colsF.floatValue = pinchedCols(colsF.floatValue, zoom, MaxAlbumCols.toFloat())
                             event.changes.forEach { it.consume() }
                         }
                     } while (event.changes.any { it.pressed })
@@ -977,24 +1018,15 @@ fun AlbumDetail(
                 SwipeButton(onSwipe)
             }
             SelectButton(selection, items)
+            SortButton(sort) { sort = it; store.albumSort = it.name }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Urutan dan tampilan") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    Sort.entries.forEach { s ->
-                        DropdownMenuItem(
-                            text = { Text(s.label) },
-                            leadingIcon = {
-                                if (s == sort) Icon(Icons.Default.Check, null) else Spacer(Modifier.size(24.dp))
-                            },
-                            onClick = { sort = s; store.albumSort = s.name; menu = false }
-                        )
-                    }
-                    HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text(if (dateSort) "Pembatas tanggal" else "Pembatas tanggal (urut tanggal saja)") },
                         enabled = dateSort,
                         leadingIcon = { Checkbox(checked = separators, onCheckedChange = null, enabled = dateSort) },
-                        onClick = { separators = !separators; store.albumSeparators = separators }
+                        onClick = { separators = !separators; store.albumSeparators = separators; menu = false }
                     )
                 }
             }

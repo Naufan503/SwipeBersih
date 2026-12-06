@@ -79,10 +79,10 @@ object ThumbSheets {
     // Dua cache terpisah: lembar besar (96px / 48px) dan lembar kasar 24px yang kecil. Lembar kasar selalu
     // muat banyak, jadi bisa dipakai sebagai cadangan (buram, bukan kosong) saat lembar besar terbuang dari cache.
     private val maxMem = Runtime.getRuntime().maxMemory()
-    private val cache = object : LruCache<Int, Bitmap>((maxMem / 8).toInt().coerceIn(24 shl 20, 64 shl 20)) {
+    private val cache = object : LruCache<Int, Bitmap>((maxMem / 7).toInt().coerceIn(28 shl 20, 72 shl 20)) {
         override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount
     }
-    private val lowCache = object : LruCache<Int, Bitmap>((maxMem / 12).toInt().coerceIn(16 shl 20, 40 shl 20)) {
+    private val lowCache = object : LruCache<Int, Bitmap>((maxMem / 8).toInt().coerceIn(24 shl 20, 40 shl 20)) {
         override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount
     }
     private fun cacheFor(lod: Int): LruCache<Int, Bitmap> = if (lod == LODS.size - 1) lowCache else cache
@@ -106,17 +106,42 @@ object ThumbSheets {
         return 0
     }
 
+    /** Jumlah lembar yang muat di cache pada tingkat [lod] (lembar didekode sebagai RGB_565). */
+    fun capacity(lod: Int): Int {
+        val side = SHEET_PX / LODS[lod]
+        return (cacheFor(lod).maxSize().toLong() / (side * side * 2L)).toInt().coerceAtLeast(1)
+    }
+
+    /**
+     * Turunkan tingkat resolusi jika layar butuh terlalu banyak lembar berbeda sekaligus (mis. urutan ukuran:
+     * foto bertetangga berasal dari lembar yang acak). Jika tidak, cache terus penuh-terbuang dan lembar
+     * didekode ulang tanpa henti: berat, dan tile bergantian tajam / buram (berkedip).
+     */
+    fun fitLod(base: Int, distinctSheets: Int): Int {
+        var lod = base
+        while (lod < LODS.size - 1 && distinctSheets > capacity(lod) * 0.6f) lod++
+        return lod
+    }
+
+    /** Dipanggil grid tiap menggambar. Permintaan dekode yang tidak diminta lagi beberapa gambar terakhir dibatalkan. */
+    @Volatile private var frame = 0
+    private val wanted = ConcurrentHashMap<Int, Int>()
+    fun nextFrame() { frame++ }
+
     /** Minta lembar [n] pada tingkat [lod] didekode (tidak mengembalikan apa-apa). */
     fun ensure(n: Int, lod: Int) {
         if (buildSheet == n) return
         val key = n * 4 + lod
         if (cacheFor(lod).get(key) != null) return
+        wanted[key] = frame
         val d = dir ?: return
         val start = synchronized(loadLock) { key !in failed && loading.add(key) }
         if (!start) return
         scope.launch {
             try {
                 decodeGate.withPermit {
+                    // sudah lewat layar saat giliran tiba (scroll cepat): lewati, minta lagi kalau muncul lagi
+                    if (frame - (wanted[key] ?: frame) > 20) return@withPermit
                     val f = File(d, "s$n.webp")
                     val bmp = if (f.exists()) {
                         BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply {

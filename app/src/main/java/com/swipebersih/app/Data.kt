@@ -200,6 +200,13 @@ class Store(context: Context) {
         get() = prefs.getBoolean("favAlbumView", false)
         set(v) { prefs.edit().putBoolean("favAlbumView", v).apply() }
 
+    var mediaSort: String
+        get() = prefs.getString("mediaSort", Sort.NEWEST.name) ?: Sort.NEWEST.name
+        set(v) { prefs.edit().putString("mediaSort", v).apply() }
+    var favSort: String
+        get() = prefs.getString("favSort", Sort.NEWEST.name) ?: Sort.NEWEST.name
+        set(v) { prefs.edit().putString("favSort", v).apply() }
+
     var albumListSort: String
         get() = prefs.getString("albumListSort", "NEWEST") ?: "NEWEST"
         set(v) { prefs.edit().putString("albumListSort", v).apply() }

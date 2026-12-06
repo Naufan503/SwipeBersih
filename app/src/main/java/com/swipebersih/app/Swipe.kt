@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -188,7 +189,9 @@ fun SwipeScreen(
         }
 
         // zIndex lebih tinggi: foto yang di-zoom digambar di atas area lain
-        Box(Modifier.weight(1f).fillMaxWidth().zIndex(1f)) {
+        // Dipotong ke area media saat tidak di-zoom: foto yang digeser ke bawah (favorit) tidak menimpa panel dan tombol.
+        // Saat di-zoom UI disembunyikan, jadi foto boleh melebar ke area lain.
+        Box(Modifier.weight(1f).fillMaxWidth().zIndex(1f).then(if (zoomed) Modifier else Modifier.clipToBounds())) {
             if (current != null) {
                 key(current.key) {
                     Viewer(current, isFav = current.key in favs, onZoom = { zoomed = it }, onSwipe = { decide(it) }, onFavorite = { favorite() })

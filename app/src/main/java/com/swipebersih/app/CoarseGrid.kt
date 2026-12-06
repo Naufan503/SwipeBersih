@@ -359,6 +359,9 @@ internal fun CoarseGrid(
         IntArray(cells.size) { i -> (cells[i] as? TileCell)?.let { ThumbSheets.slotOf(it.m) } ?: -2 }
     }
 
+    val sheetCounter = remember { SheetCounter() }
+    val maxSheet = remember(slots) { (slots.maxOrNull() ?: 0).coerceAtLeast(0) / ThumbSheets.PER_SHEET }
+
     val textPaint = remember(density) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFE0E0E0.toInt()
@@ -520,7 +523,7 @@ internal fun CoarseGrid(
                             if (event.changes.count { it.pressed } >= 2) {
                                 val zoom = event.calculateZoom()
                                 if (zoom != 1f) {
-                                    colsF.floatValue = (colsF.floatValue / zoom).coerceIn(1f, MaxCols.toFloat())
+                                    colsF.floatValue = pinchedCols(colsF.floatValue, zoom, MaxCols.toFloat())
                                 }
                                 event.changes.forEach { it.consume() }
                             }
@@ -743,19 +746,37 @@ internal fun CoarseGrid(
                     val nc = canvas.nativeCanvas
                     val l = layout
                     val ts = l.ts
-                    val lod = ThumbSheets.lodFor(ts)
+                    ThumbSheets.nextFrame()
                     val firstRow = l.rowAt(sc)
+                    val lastVisible = l.rowAt(sc + size.height)
+                    // lembar berbeda yang dibutuhkan layar: urutan tanggal = sedikit (foto bertetangga satu lembar),
+                    // urutan ukuran = bisa ratusan. Tingkat resolusi disesuaikan supaya muat di cache.
+                    sheetCounter.begin(maxSheet)
+                    for (rr in firstRow..minOf(lastVisible, l.rows - 1)) {
+                        val cnt = l.rowCount[rr]
+                        if (cnt <= 0) continue
+                        val base = l.rowFirst[rr]
+                        for (k in 0 until cnt) {
+                            val sl = slots[base + k]
+                            if (sl >= 0) sheetCounter.add(sl / ThumbSheets.PER_SHEET)
+                        }
+                    }
+                    val lod = ThumbSheets.fitLod(ThumbSheets.lodFor(ts), sheetCounter.count)
+                    val prefetchLimit = (ThumbSheets.capacity(lod) * 0.85f).toInt()
                     // siapkan (dekode) lembar untuk baris di luar layar DULU, lalu gambar baris yang kelihatan.
                     // Urutan ini penting: lembar yang kelihatan jadi yang paling baru dipakai di cache,
                     // jadi tidak ikut terbuang saat lembar prefetch masuk (penyebab tile berkedip kosong).
+                    // Prefetch berhenti jika lembar layar + prefetch melebihi kapasitas cache.
+                    fun prefetchSlot(slot: Int) {
+                        if (slot < 0) return
+                        val sh = slot / ThumbSheets.PER_SHEET
+                        if (sheetCounter.add(sh) && sheetCounter.count <= prefetchLimit) ThumbSheets.ensure(sh, lod)
+                    }
                     fun prefetch(row: Int) {
                         if (row < 0 || row >= l.rows || l.rowCount[row] <= 0) return
-                        val a = slots[l.rowFirst[row]]
-                        val b = slots[l.rowFirst[row] + l.rowCount[row] - 1]
-                        if (a >= 0) ThumbSheets.ensure(a / ThumbSheets.PER_SHEET, lod)
-                        if (b >= 0) ThumbSheets.ensure(b / ThumbSheets.PER_SHEET, lod)
+                        prefetchSlot(slots[l.rowFirst[row]])
+                        prefetchSlot(slots[l.rowFirst[row] + l.rowCount[row] - 1])
                     }
-                    val lastVisible = l.rowAt(sc + size.height)
                     val ahead = l.rowAt(sc + size.height * 1.7f)
                     for (pr in lastVisible + 1..ahead) prefetch(pr)
                     val behind = l.rowAt((sc - size.height * 0.7f).coerceAtLeast(0f))
@@ -1032,5 +1053,28 @@ private fun BoxScope.CoarseScroller(
                 .alpha(if (showLabel) 0.95f else 0.45f)
                 .background(if (dragging) Color(0xFF2196F3) else Color(0xFFBDBDBD), RoundedCornerShape(5.dp))
         )
+    }
+}
+
+/** Menghitung lembar thumbnail berbeda tanpa membuat objek per gambar. */
+internal class SheetCounter {
+    private var stamp = IntArray(0)
+    private var gen = 0
+    var count = 0
+        private set
+
+    fun begin(maxSheet: Int) {
+        if (stamp.size <= maxSheet) stamp = IntArray(maxSheet + 64)
+        gen++
+        count = 0
+    }
+
+    /** true jika lembar ini baru dihitung di putaran ini */
+    fun add(sheet: Int): Boolean {
+        if (sheet < 0 || sheet >= stamp.size) return false
+        if (stamp[sheet] == gen) return false
+        stamp[sheet] = gen
+        count++
+        return true
     }
 }

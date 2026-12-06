@@ -29,6 +29,8 @@ fun FavoriteScreen(
     albumColsF: MutableFloatState,
     albumSort: AlbumSort,
     onAlbumSort: (AlbumSort) -> Unit,
+    sort: Sort = Sort.NEWEST,
+    onSort: (Sort) -> Unit = {},
     onOpen: (List<Media>, Media) -> Unit,
     onSwipe: () -> Unit,
     onErase: (List<Media>) -> Unit,
@@ -51,7 +53,10 @@ fun FavoriteScreen(
         items.groupBy { it.folder }
             .map { (n, l) -> AlbumInfo(n, l.maxByOrNull { it.date }!!, l.size, l.sumOf { it.size }) }
     }
-    val shown = if (albumView && openAlbum != null) items.filter { it.folder == openAlbum } else items
+    val sortedItems = remember(items, sort) { items.sortedFor(sort) }
+    val dateSort = sort == Sort.NEWEST || sort == Sort.OLDEST
+    val bySize = sort == Sort.LARGEST || sort == Sort.SMALLEST
+    val shown = if (albumView && openAlbum != null) sortedItems.filter { it.folder == openAlbum } else sortedItems
     val none = items.isEmpty()
 
     val menuContent: @Composable RowScope.() -> Unit = {
@@ -104,6 +109,7 @@ fun FavoriteScreen(
                 if (selection.active) SelectionActions(selection, shown, onErase, onClip, favs, onFav)
                 else SwipeButton(onSwipe)
                 SelectButton(selection, shown)
+                SortButton(sort, onSort)
                 menuContent()
             }
             if (shown.isEmpty()) {
@@ -112,7 +118,7 @@ fun FavoriteScreen(
                 }
             } else {
                 MediaGrid(
-                    shown, headers = true, showSize = false, colsF = colsF,
+                    shown, headers = dateSort, showSize = bySize, colsF = colsF,
                     onOpen = { m -> onOpen(shown, m) }, selection = selection,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     favs = favs, headerFolder = !albumView, state = gridState

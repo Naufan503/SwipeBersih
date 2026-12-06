@@ -77,3 +77,14 @@ Kirim juga file ini bersama ZIP kode terbaru.
 - [ ] Cek: scroll pelan di grid rapat (8-60 kolom), baris paling atas terpotong rapi di bawah panel; penanda X tidak keluar dari area grid
 - Update 12 (belum di-build/dites): fix build: markKey di MediaGrid dideklarasikan setelah dipakai di LaunchedEffect(cols) (Unresolved reference), dipindah ke atasnya. OpenCols 7 -> 6 (grid rapat mulai 7 kolom). Baru: DirectOpenCols = 12: di grid rapat 7-12 kolom ketuk langsung membuka foto; kaca pembesar hanya di 13+ kolom. lensN: linear dari LensMinN = 4 (13 kolom) ke LensMaxN = 7 (MaxCols); ukuran genap membuat tile yang diketuk sedikit di kanan-bawah titik tengah. Kedipan border tepi sekarang saat tiba di 12 kolom atau kurang (sebelumnya OpenCols).
 - [ ] Cek: 7-12 kolom ketuk langsung buka (lembar thumbnail 96px diperbesar di 7-8 kolom, apakah cukup jelas); 13+ kolom ketuk = kaca pembesar 4x4 sampai 7x7
+- Update 13 (belum di-build/dites): fix bug.
+  - Grid rapat berkedip/buram di sekitar 11-18 kolom, dan berat saat urut ukuran: lembar thumbnail 96px (1,2 MB) yang dibutuhkan layar + prefetch melebihi cache, jadi lembar dibuang lalu didekode ulang terus (tile bergantian tajam dan buram). Urutan ukuran memperparah karena foto bertetangga berasal dari lembar acak (ratusan lembar berbeda per layar). Perbaikan di ThumbSheets/CoarseGrid: SheetCounter menghitung lembar berbeda yang dibutuhkan layar; fitLod menurunkan resolusi (96 -> 48 -> 24px) jika melebihi 60% kapasitas cache; prefetch berhenti di 85% kapasitas; permintaan dekode yang tidak diminta lagi 20 gambar terakhir dilewati (nextFrame/wanted); cache lembar besar maxMem/7 (28-72 MB), lembar kasar maxMem/8 (24-40 MB). Efek samping: urutan ukuran di grid rapat tampil lebih buram dari urutan tanggal.
+  - Urutan dipisah dari menu titik tiga: SortButton (ikon sort) di Foto/Video, Favorit, dan isi Album; titik tiga hanya berisi pembatas tanggal (dan menu Favorit). MediaTab dan Favorit sekarang punya urutan (disimpan: Store.mediaSort, favSort). Viewer dibuka dengan daftar yang sudah diurutkan.
+  - Default 4 kolom (colsF dan albumColsF) saat app baru dibuka.
+  - Mode swipe: foto yang digeser ke bawah (favorit) menimpa panel bawah karena Box viewer zIndex 1 tanpa clip; sekarang clipToBounds saat tidak di-zoom.
+  - Cubit grid: pinchedCols (Gallery.kt): perubahan kolom dalam skala log dikali bobot 1,7 (1 kolom) sampai 0,45 (kolom maksimum), jadi ringan di awal dan tidak melompat di kolom banyak. Dipakai di MediaGrid, CoarseGrid, AlbumList. Cubit zoom foto/video di viewer tidak diubah.
+- [ ] Cek: 11-18 kolom tidak berkedip/buram saat scroll, urut tanggal
+- [ ] Cek: urut ukuran di 5, 11, 18, 40 kolom ringan (boleh lebih buram)
+- [ ] Cek: ikon urutan muncul di Foto, Video, Favorit, isi Album; titik tiga tetap bisa dibuka
+- [ ] Cek: geser bawah di mode swipe, foto tidak menimpa tombol
+- [ ] Cek: rasa cubit grid (awal 4 kolom ke 1-2 dan ke 20-60)

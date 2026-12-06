@@ -63,7 +63,7 @@ fun App() {
     var kept by remember { mutableStateOf(store.kept()) }
     var favs by remember { mutableStateOf(store.favs()) }
     var albumSort by remember { mutableStateOf(runCatching { AlbumSort.valueOf(store.albumListSort) }.getOrDefault(AlbumSort.NEWEST)) }
-    val albumColsF = remember { mutableFloatStateOf(2f) }
+    val albumColsF = remember { mutableFloatStateOf(4f) }
     var tab by remember { mutableStateOf(HomeTab.MEDIA) }
     var filter by remember { mutableStateOf(MediaFilter.ALL) }
     var mediaSep by remember { mutableStateOf(store.mediaSeparators) }
@@ -74,7 +74,9 @@ fun App() {
     var viewer by remember { mutableStateOf<ViewerReq?>(null) }
     var swipe by remember { mutableStateOf<SwipeReq?>(null) }
     var clipboard by remember { mutableStateOf<Clip?>(null) }
-    val colsF = remember { mutableFloatStateOf(3f) }
+    val colsF = remember { mutableFloatStateOf(4f) }
+    var mediaSort by remember { mutableStateOf(runCatching { Sort.valueOf(store.mediaSort) }.getOrDefault(Sort.NEWEST)) }
+    var favSort by remember { mutableStateOf(runCatching { Sort.valueOf(store.favSort) }.getOrDefault(Sort.NEWEST)) }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
@@ -273,11 +275,13 @@ fun App() {
                     }
                     MediaTab(
                         filter.title, list, colsF,
-                        onOpen = { m -> viewer = ViewerReq(list, m.key) },
+                        onOpen = { l, m -> viewer = ViewerReq(l, m.key) },
                         onSwipe = { swipe = SwipeReq(filter.swipeKind, null) },
                         favs = favs, onFav = { l -> toggleFav(l) },
                         onErase = { l -> eraseMany(l) },
                         onClip = { l, cut -> clipMany(l, cut) },
+                        sort = mediaSort,
+                        onSort = { mediaSort = it; store.mediaSort = it.name },
                         separators = mediaSep,
                         onSeparators = { mediaSep = it; store.mediaSeparators = it },
                         gridState = gridState("media:" + filter.name)
@@ -287,6 +291,7 @@ fun App() {
                     items = visible.filter { it.key in favs }.sortedByDescending { it.date },
                     favs = favs, store = store, colsF = colsF, albumColsF = albumColsF,
                     albumSort = albumSort, onAlbumSort = { albumSort = it; store.albumListSort = it.name },
+                    sort = favSort, onSort = { favSort = it; store.favSort = it.name },
                     onOpen = { list, m -> viewer = ViewerReq(list, m.key) },
                     onSwipe = { swipe = SwipeReq(0, null) },
                     onErase = { list -> eraseMany(list) },
