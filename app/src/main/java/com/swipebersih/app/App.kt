@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -55,6 +56,7 @@ fun App() {
     var currentKey by remember { mutableStateOf<String?>(null) }
     var showTrash by remember { mutableStateOf(false) }
     var right by remember { mutableStateOf(store.buttonsRight) }
+    var skip by remember { mutableStateOf(store.skipMarked) }
     var zoomed by remember { mutableStateOf(false) }
     val history = remember { mutableStateListOf<Step>() }
 
@@ -125,17 +127,21 @@ fun App() {
     fun undecided(m: Media) = m.key !in erased && m.key !in kept
     // Jika belum ada pilihan, lanjutkan dari media pertama yang belum diproses
     val index = items.indexOfFirst { it.key == currentKey }.takeIf { it >= 0 }
-        ?: items.indexOfFirst { undecided(it) }.coerceAtLeast(0)
+        ?: if (skip) items.indexOfFirst { undecided(it) }.coerceAtLeast(0) else 0
     val current = items.getOrNull(index)
 
     fun decide(erase: Boolean) {
         val m = current ?: return
         history.add(Step(m.key, m.key in erased, m.key in kept))
         if (erase) update(erased + m.key, kept - m.key) else update(erased - m.key, kept + m.key)
-        val next = items.drop(index + 1).firstOrNull { undecided(it) }
-            ?: items.take(index).firstOrNull { undecided(it) }
-            ?: items.getOrNull(index + 1)
-            ?: m
+        val next = if (skip) {
+            items.drop(index + 1).firstOrNull { undecided(it) }
+                ?: items.take(index).firstOrNull { undecided(it) }
+                ?: items.getOrNull(index + 1)
+                ?: m
+        } else {
+            items.getOrNull(index + 1) ?: m
+        }
         currentKey = next.key
     }
 
@@ -164,13 +170,20 @@ fun App() {
                     Text(current?.folder ?: "Tidak ada media", style = MaterialTheme.typography.titleLarge,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (current != null) {
-                        Text("${index + 1}/${items.size} • ${sizeText(current.size)}",
+                        val inFolder = media.filter { it.folder == current.folder }
+                        Text("${index + 1}/${items.size} • ${sizeText(inFolder.sumOf { it.size })}",
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
+                val marked = media.filter { it.key in erased }
+                Column(Modifier.padding(end = 8.dp), horizontalAlignment = Alignment.End) {
+                    Text("${marked.size} file", style = MaterialTheme.typography.labelMedium)
+                    Text(sizeText(marked.sumOf { it.size }), color = EraseColor,
+                        style = MaterialTheme.typography.labelMedium)
+                }
                 OutlinedButton(onClick = { showTrash = true }, enabled = !zoomed) {
                     Icon(Icons.Default.Delete, null, tint = EraseColor)
-                    Text(" Erase (${media.count { it.key in erased }})")
+                    Text(" Erase")
                 }
             }
             Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -193,6 +206,31 @@ fun App() {
                 key(current.key) {
                     Viewer(current, onZoom = { zoomed = it }, onSwipe = { decide(it) })
                 }
+            }
+        }
+
+        if (current != null) {
+            Column(ui.fillMaxWidth().padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${dateText(current.date)} • ${sizeText(current.size)}",
+                    style = MaterialTheme.typography.bodyMedium)
+                FilterChip(
+                    selected = skip,
+                    enabled = !zoomed,
+                    onClick = {
+                        currentKey = current.key // tetap di media yang sedang dilihat
+                        skip = !skip
+                        store.skipMarked = skip
+                    },
+                    label = { Text(if (skip) "Lewati yang sudah ditandai: ON" else "Lewati yang sudah ditandai: OFF") }
+                )
+                val (status, color) = when (current.key) {
+                    in erased -> "ERASE" to EraseColor
+                    in kept -> "KEEP" to KeepColor
+                    else -> "BELUM DIPILIH" to Color.Gray
+                }
+                Text(status, color = color, style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.border(2.dp, color, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 16.dp, vertical = 4.dp))
             }
         }
 

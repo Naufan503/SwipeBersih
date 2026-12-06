@@ -2,6 +2,9 @@ package com.swipebersih.app
 
 import android.view.TextureView
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -135,7 +138,11 @@ fun Viewer(media: Media, onZoom: (Boolean) -> Unit, onSwipe: (Boolean) -> Unit) 
                 Text(
                     if (swipe < 0) "ERASE" else "KEEP",
                     color = if (swipe < 0) EraseColor else KeepColor,
-                    style = MaterialTheme.typography.displayMedium
+                    style = MaterialTheme.typography.displayMedium,
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
+                        .border(4.dp, if (swipe < 0) EraseColor else KeepColor, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 24.dp, vertical = 8.dp)
                 )
             }
         }

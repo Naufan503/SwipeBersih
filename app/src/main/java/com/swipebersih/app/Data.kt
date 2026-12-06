@@ -79,6 +79,9 @@ fun List<Media>.sortedFor(sort: Sort): List<Media> = when (sort) {
     Sort.SMALLEST -> sortedBy { it.size }
 }
 
+fun dateText(millis: Long): String =
+    Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(dayFormat)
+
 fun sizeText(bytes: Long): String = when {
     bytes >= 1L shl 30 -> String.format(locale, "%.2f GB", bytes / (1L shl 30).toDouble())
     bytes >= 1L shl 20 -> String.format(locale, "%.1f MB", bytes / (1L shl 20).toDouble())
@@ -94,6 +97,10 @@ class Store(context: Context) {
     fun save(erase: Set<String>, keep: Set<String>) {
         prefs.edit().putStringSet("erase", erase.toSet()).putStringSet("keep", keep.toSet()).apply()
     }
+
+    var skipMarked: Boolean
+        get() = prefs.getBoolean("skip", true)
+        set(v) { prefs.edit().putBoolean("skip", v).apply() }
 
     var buttonsRight: Boolean
         get() = prefs.getBoolean("right", false)
