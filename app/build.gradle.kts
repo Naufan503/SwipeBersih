@@ -11,8 +11,8 @@ android {
         applicationId = "com.swipebersih.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 7
-        versionName = "2.2"
+        versionCode = 5
+        versionName = "2.0"
     }
     buildFeatures { compose = true }
     compileOptions {

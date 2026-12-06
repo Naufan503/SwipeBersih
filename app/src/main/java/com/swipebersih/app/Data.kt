@@ -25,25 +25,15 @@ data class Media(
     val width: Int = 0,
     val height: Int = 0
 ) {
-    // dihitung sekali; sebelumnya membuat String baru setiap dibaca (ribuan kali per scroll)
-    val key: String = uri.toString()
-    /** id MediaStore + jenis (foto/video), dipakai sebagai kunci cache thumbnail mini */
-    val tid: Long = ContentUris.parseId(uri) * 2 + (if (isVideo) 1 else 0)
+    val key: String get() = uri.toString()
     /** lebar / tinggi setelah orientasi; 0 jika tidak diketahui */
     val ratio: Float get() = if (width > 0 && height > 0) width.toFloat() / height else 0f
-    /** Format foto yang bisa punya piksel transparan (PNG, WebP, GIF, AVIF) */
-    val mayHaveAlpha: Boolean get() = !isVideo && (
-        mime.lowercase() in AlphaMimes || name.substringAfterLast('.', "").lowercase() in AlphaExts
-    )
 }
-
-private val AlphaMimes = setOf("image/png", "image/webp", "image/gif", "image/avif")
-private val AlphaExts = setOf("png", "webp", "gif", "avif")
 
 enum class Group(val label: String) { ALL("Semua"), MONTH("Per bulan"), WEEK("Per minggu"), FOLDER("Per folder") }
 
 enum class Sort(val label: String) {
-    NEWEST("Terbaru"), OLDEST("Terlama"), NAME("Nama"), LARGEST("Terbesar"), SMALLEST("Terkecil")
+    NEWEST("Terbaru"), OLDEST("Terlama"), LARGEST("Terbesar"), SMALLEST("Terkecil")
 }
 
 fun loadMedia(context: Context): List<Media> {
@@ -151,7 +141,6 @@ fun groupName(m: Media, group: Group): String {
 fun List<Media>.sortedFor(sort: Sort): List<Media> = when (sort) {
     Sort.NEWEST -> sortedByDescending { it.date }
     Sort.OLDEST -> sortedBy { it.date }
-    Sort.NAME -> sortedBy { it.name.lowercase() }
     Sort.LARGEST -> sortedByDescending { it.size }
     Sort.SMALLEST -> sortedBy { it.size }
 }
@@ -182,34 +171,6 @@ class Store(context: Context) {
     fun setRotation(key: String, degrees: Int) {
         rotPrefs.edit().apply { if (degrees == 0) remove(key) else putInt(key, degrees) }.apply()
     }
-
-    fun favs(): Set<String> = prefs.getStringSet("fav", emptySet())!!.toSet()
-    fun saveFavs(f: Set<String>) { prefs.edit().putStringSet("fav", f.toSet()).apply() }
-
-    /** Latar foto transparan di penampil: 0 = papan catur, 1 = putih, 2 = hitam */
-    var alphaBg: Int
-        get() = prefs.getInt("alphaBg", 0)
-        set(v) { prefs.edit().putInt("alphaBg", v).apply() }
-
-    /** Pembatas tanggal di tab Foto/Video (semua folder) */
-    var mediaSeparators: Boolean
-        get() = prefs.getBoolean("mediaSep", true)
-        set(v) { prefs.edit().putBoolean("mediaSep", v).apply() }
-
-    var favAlbumView: Boolean
-        get() = prefs.getBoolean("favAlbumView", false)
-        set(v) { prefs.edit().putBoolean("favAlbumView", v).apply() }
-
-    var mediaSort: String
-        get() = prefs.getString("mediaSort", Sort.NEWEST.name) ?: Sort.NEWEST.name
-        set(v) { prefs.edit().putString("mediaSort", v).apply() }
-    var favSort: String
-        get() = prefs.getString("favSort", Sort.NEWEST.name) ?: Sort.NEWEST.name
-        set(v) { prefs.edit().putString("favSort", v).apply() }
-
-    var albumListSort: String
-        get() = prefs.getString("albumListSort", "NEWEST") ?: "NEWEST"
-        set(v) { prefs.edit().putString("albumListSort", v).apply() }
 
     var albumSeparators: Boolean
         get() = prefs.getBoolean("albumSep", false)

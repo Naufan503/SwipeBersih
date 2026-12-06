@@ -50,7 +50,7 @@ fun TrashScreen(
                         .clickable { selected = if (on) selected - m.key else selected + m.key }
                         .border(if (on) 3.dp else 0.dp, if (on) Color.White else Color.Transparent)
                 ) {
-                    Thumb(m, 360, Modifier.fillMaxSize().padding(3.dp))
+                    AsyncImage(m.uri, null, Modifier.fillMaxSize().padding(3.dp), contentScale = ContentScale.Crop)
                     if (m.isVideo) Icon(Icons.Default.PlayArrow, "Video", Modifier.align(Alignment.TopStart))
                     if (on) Icon(Icons.Default.CheckCircle, null, Modifier.align(Alignment.TopEnd))
                     Text(sizeText(m.size), Modifier.align(Alignment.BottomStart).background(Color.Black),

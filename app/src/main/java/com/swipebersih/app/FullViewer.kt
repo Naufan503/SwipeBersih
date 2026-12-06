@@ -18,9 +18,6 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -37,18 +34,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.ui.input.pointer.changedToUp
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpSize
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.geometry.Size
-import android.widget.Toast
-import androidx.compose.ui.unit.LayoutDirection
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
@@ -78,9 +63,6 @@ import kotlin.math.sin
 
 enum class RepeatKind(val label: String) { ONE("Video"), FOLDER("Folder"), OFF("Off") }
 
-private val FavColor = Color(0xFFFFC107)
-private val AlphaBgNames = listOf("Papan catur", "Putih", "Hitam")
-
 private val Speeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f)
 
 private fun speedText(s: Float) = if (s == s.toInt().toFloat()) "${s.toInt()}x" else "${s}x"
@@ -106,7 +88,6 @@ private fun Modifier.rotated(deg: Int): Modifier = if (deg == 0) this else this.
  * Viewer layar penuh ala galeri. [snapshot] = daftar saat dibuka; item yang sudah ditandai erase
  * disembunyikan, dan kembali muncul jika di-undo.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FullViewer(
     snapshot: List<Media>,
@@ -117,12 +98,8 @@ fun FullViewer(
     onClose: () -> Unit,
     onErase: (Media) -> Unit,
     onRestore: (String) -> Unit,
-    favs: Set<String>,
-    onFav: (Media) -> Unit,
     onCopy: (Media) -> Unit,
-    onCut: (Media) -> Unit,
-    /** Dipanggil tiap halaman berhenti di satu media (termasuk halaman awal): dipakai penanda foto terakhir dilihat. */
-    onPage: (String) -> Unit = {}
+    onCut: (Media) -> Unit
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -148,15 +125,11 @@ fun FullViewer(
     var repeat by remember { mutableStateOf(RepeatKind.ONE) }
     var muted by remember { mutableStateOf(false) }
     var goto by remember { mutableStateOf<String?>(null) }
-    var alignCenter by remember { mutableStateOf(false) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var alphaBg by remember { mutableIntStateOf(store.alphaBg) }
     val undoStack = remember { mutableStateListOf<String>() }
     val rotations = remember { mutableStateMapOf<String, Int>() }
 
     val current = visible.getOrNull(pagerState.currentPage)
     val settledKey = visible.getOrNull(pagerState.settledPage)?.key
-    LaunchedEffect(settledKey) { settledKey?.let(onPage) }
 
     val player = remember { ExoPlayer.Builder(context).build().apply { playWhenReady = true } }
 
@@ -209,7 +182,6 @@ fun FullViewer(
     }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying2: Boolean) { isPlaying = isPlaying2 }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) onEnded.value()
             }
@@ -224,30 +196,12 @@ fun FullViewer(
 
     // Landscape: UI hilang sendiri jika tidak ada interaksi
     LaunchedEffect(uiVisible, orient, touch) {
-        if (uiVisible && orient != 0) {
+        if (orient != 0 && uiVisible) {
             delay(3000)
             uiVisible = false
         }
     }
-    // Landscape hanya untuk video: geser ke media berikutnya melompati foto
-    var lastVideoPage by remember { mutableIntStateOf(start) }
-    LaunchedEffect(pagerState.settledPage, visible.size) {
-        val p = pagerState.settledPage
-        if (visible.getOrNull(p)?.isVideo == true) {
-            lastVideoPage = p
-        } else if (orient != 0) {
-            val dir = if (p >= lastVideoPage) 1 else -1
-            var i = p
-            while (i in visible.indices && !visible[i].isVideo) i += dir
-            if (i in visible.indices) {
-                pagerState.scrollToPage(i)
-            } else if (visible.getOrNull(lastVideoPage)?.isVideo == true) {
-                pagerState.scrollToPage(lastVideoPage)
-            } else {
-                orient = 0
-            }
-        }
-    }
+    LaunchedEffect(current?.key) { orient = 0 }
 
     // Setelah undo, kembali ke media yang dipulihkan
     LaunchedEffect(goto, visible) {
@@ -277,49 +231,13 @@ fun FullViewer(
         touch++
     }
 
-    fun togglePlay() {
-        if (player.playbackState == Player.STATE_ENDED) {
-            player.seekTo(0)
-            player.play()
-        } else {
-            player.playWhenReady = !player.playWhenReady
-        }
-    }
-
-    fun videoIndex(dir: Int): Int {
-        var i = pagerState.currentPage + dir
-        while (i in visible.indices) {
-            if (visible[i].isVideo) return i
-            i += dir
-        }
-        return -1
-    }
-
-    // Area aman (poni kamera, status bar, navigasi) walau bar sistem disembunyikan, dipetakan ke arah layout
-    val density = LocalDensity.current
-    val ins = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
-    val pl = with(density) { ins.getLeft(density, LayoutDirection.Ltr).toDp() }
-    val pt = with(density) { ins.getTop(density).toDp() }
-    val pr = with(density) { ins.getRight(density, LayoutDirection.Ltr).toDp() }
-    val pb = with(density) { ins.getBottom(density).toDp() }
-    val extra = 6.dp
-    val pad = when (orient) {
-        90 -> SafePad(pt, pr, pb, pl)
-        270 -> SafePad(pb, pl, pt, pr)
-        else -> SafePad(pl, pt, pr, pb)
-    }.plus(extra)
-    val land = orient != 0
-    val isVideo = current?.isVideo == true
-    val sideW = 52.dp
-
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(Modifier.fillMaxSize().rotated(orient)) {
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
                 pageSpacing = 8.dp,
-                // video hanya bisa digeser saat UI tampil (potret dan landscape sama)
-                userScrollEnabled = !zoomed && (uiVisible || !isVideo),
+                userScrollEnabled = !zoomed && orient == 0,
                 key = { visible.getOrNull(it)?.key ?: it }
             ) { page ->
                 val m = visible.getOrNull(page)
@@ -328,8 +246,6 @@ fun FullViewer(
                         m = m,
                         active = pagerState.settledPage == page,
                         player = player,
-                        alignCenter = alignCenter,
-                        alphaBg = alphaBg,
                         savedRot = rotations[m.key] ?: store.rotation(m.key),
                         onRotated = { deg -> rotations[m.key] = deg; store.setRotation(m.key, deg) },
                         onTap = { uiVisible = !uiVisible; touch++ },
@@ -338,184 +254,80 @@ fun FullViewer(
                 }
             }
 
-            // Atas: kembali (tetap di tempat) + nama file di kiri
             AnimatedVisibility(
                 visible = uiVisible, enter = fadeIn(), exit = fadeOut(),
                 modifier = Modifier.align(Alignment.TopCenter)
             ) {
                 Row(
                     Modifier.fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.5f))
-                        .padding(
-                            start = pad.l + 4.dp, end = pad.r + 4.dp,
-                            top = pad.t, bottom = 4.dp
-                        ),
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)))
+                        .statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { if (orient != 0) orient = 0 else onClose() }) {
                         Icon(Icons.Default.ArrowBack, "Kembali", tint = Color.White)
                     }
-                    Column(Modifier.padding(start = 4.dp).weight(1f)) {
-                        Text(
-                            current?.name?.ifBlank { null } ?: current?.let { dateTimeText(it.date) } ?: "",
-                            color = Color.White, style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                        if (current != null) {
-                            Text(dateTimeText(current.date), color = Color.White.copy(alpha = 0.7f),
-                                style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                        }
-                    }
-                    if (current?.mayHaveAlpha == true) {
-                        IconButton(onClick = {
-                            alphaBg = (alphaBg + 1) % 3
-                            store.alphaBg = alphaBg
-                            Toast.makeText(context, "Latar: " + AlphaBgNames[alphaBg], Toast.LENGTH_SHORT).show()
-                            touch++
-                        }) {
-                            Icon(
-                                when (alphaBg) { 0 -> Icons.Default.GridOn; 1 -> Icons.Default.LightMode; else -> Icons.Default.DarkMode },
-                                "Latar transparan", tint = Color.White
-                            )
-                        }
-                    }
+                    Text(
+                        current?.let { dateTimeText(it.date) } ?: "",
+                        color = Color.White, style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
                 }
             }
 
-            // Landscape: kiri = info, share, copy, cut, awal/sebelumnya, akhir/berikutnya
-            //            kanan = erase, undo, center, rotate, speed, mute (+ repeat)
-            if (land) {
-                val sideMod = Modifier
-                    .padding(top = 56.dp + pad.t, bottom = 56.dp + pad.b)
-                    .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                    .verticalScroll(rememberScrollState())
-                AnimatedVisibility(
-                    visible = uiVisible, enter = fadeIn(), exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.CenterStart).padding(start = pad.l)
-                ) {
-                    Column(sideMod, horizontalAlignment = Alignment.CenterHorizontally) {
-                        val en = current != null
-                        ActionIcon(Icons.Default.Info, "Info detail", enabled = en, compact = true) { infoMedia = current; touch++ }
-                        ActionIcon(Icons.Default.Share, "Bagikan", enabled = en, compact = true) { current?.let { shareMedia(context, it) } }
-                        ActionIcon(Icons.Default.ContentCopy, "Salin", enabled = en, compact = true) { current?.let { onCopy(it) } }
-                        ActionIcon(Icons.Default.ContentCut, "Potong", enabled = en, compact = true) { current?.let { onCut(it) } }
-                        DoubleTapIcon(
-                            Icons.Default.SkipPrevious, "Awal / video sebelumnya",
-                            onSingle = { player.seekTo(0); touch++ },
-                            onDouble = { val i = videoIndex(-1); if (i >= 0) scope.launch { pagerState.animateScrollToPage(i) }; touch++ }
-                        )
-                        ActionIcon(
-                            Icons.Default.SkipNext, "Video berikutnya",
-                            enabled = videoIndex(1) >= 0, compact = true
-                        ) {
-                            val i = videoIndex(1)
-                            if (i >= 0) scope.launch { pagerState.animateScrollToPage(i) }
-                            touch++
-                        }
-                    }
-                }
-                AnimatedVisibility(
-                    visible = uiVisible, enter = fadeIn(), exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = pad.r)
-                ) {
-                    Column(sideMod, horizontalAlignment = Alignment.CenterHorizontally) {
-                        ActionIcon(Icons.Default.Delete, "Erase", tint = EraseColor, enabled = current != null, compact = true) { erase() }
-                        ActionIcon(Icons.Default.Undo, "Undo", enabled = undoStack.isNotEmpty(), compact = true) { undo() }
-                        val isFav = current?.key in favs
-                        ActionIcon(
-                            if (isFav) Icons.Default.Star else Icons.Default.StarBorder, "Favorit",
-                            tint = if (isFav) FavColor else Color.White, enabled = current != null, compact = true
-                        ) { current?.let { onFav(it) }; touch++ }
-                        OptButton(true, if (alignCenter) Icons.Default.CenterFocusStrong else Icons.Default.CenterFocusWeak,
-                            "Tengah", "Zoom tetap di tengah", tint = if (alignCenter) Color(0xFF64B5F6) else Color.White) { alignCenter = !alignCenter; touch++ }
-                        OptButton(true, Icons.Default.ScreenRotation, "Potret", "Putar layar") { orient = nextOrient(orient); uiVisible = true; touch++ }
-                        SpeedButton(true, speed, { speed = it; touch++ }) { touch++ }
-                        OptButton(true, if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                            if (muted) "Mute" else "Suara", "Mute") { muted = !muted; touch++ }
-                        OptButton(true, if (repeat == RepeatKind.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                            repeat.label, "Repeat: ${repeat.label}",
-                            tint = if (repeat == RepeatKind.OFF) Color.White.copy(alpha = 0.45f) else Color.White) { repeat = nextRepeat(repeat); touch++ }
-                    }
-                }
-            }
-
-            // Bawah: potret = opsi + aksi + slider paling bawah; landscape = hanya slider
             AnimatedVisibility(
                 visible = uiVisible, enter = fadeIn(), exit = fadeOut(),
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
                 Column(
                     Modifier.fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.5f))
-                        .padding(
-                            start = pad.l, end = pad.r, bottom = pad.b
-                        )
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
+                        .navigationBarsPadding()
                 ) {
-                    if (!land) {
-                        if (isVideo) VideoOptions(
-                            vertical = false, player = player,
+                    if (current != null && current.isVideo) {
+                        VideoBar(
+                            player = player,
                             muted = muted, onMute = { muted = !muted; touch++ },
                             speed = speed, onSpeed = { speed = it; touch++ },
                             repeat = repeat,
-                            onRepeat = { repeat = nextRepeat(repeat); touch++ },
-                            alignCenter = alignCenter, onAlign = { alignCenter = !alignCenter; touch++ },
-                            land = land,
-                            onOrient = { orient = nextOrient(orient); uiVisible = true; touch++ },
+                            onRepeat = {
+                                repeat = when (repeat) {
+                                    RepeatKind.ONE -> RepeatKind.FOLDER
+                                    RepeatKind.FOLDER -> RepeatKind.OFF
+                                    RepeatKind.OFF -> RepeatKind.ONE
+                                }
+                                touch++
+                            },
+                            orient = orient,
+                            onOrient = {
+                                orient = when (orient) { 0 -> 90; 90 -> 270; else -> 0 }
+                                uiVisible = true
+                                touch++
+                            },
                             onTouch = { touch++ }
                         )
-                        MediaActions(
-                            vertical = false, enabled = current != null, canUndo = undoStack.isNotEmpty(),
-                            onInfo = { infoMedia = current; touch++ },
-                            onShare = { current?.let { shareMedia(context, it) } },
-                            onCopy = { current?.let { onCopy(it) } },
-                            onCut = { current?.let { onCut(it) } },
-                            isFav = current?.key in favs,
-                            onFav = { current?.let { onFav(it) } },
-                            onUndo = { undo() },
-                            onErase = { erase() }
-                        )
                     }
-                    if (isVideo) SeekBar(player = player, large = land, onToggle = { togglePlay(); touch++ }, onTouch = { touch++ })
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        ActionIcon(Icons.Default.Info, "Info detail", enabled = current != null) {
+                            infoMedia = current; touch++
+                        }
+                        ActionIcon(Icons.Default.Share, "Bagikan", enabled = current != null) {
+                            current?.let { shareMedia(context, it) }
+                        }
+                        ActionIcon(Icons.Default.ContentCopy, "Salin", enabled = current != null) {
+                            current?.let { onCopy(it) }
+                        }
+                        ActionIcon(Icons.Default.ContentCut, "Potong", enabled = current != null) {
+                            current?.let { onCut(it) }
+                        }
+                        ActionIcon(Icons.Default.Undo, "Undo", enabled = undoStack.isNotEmpty()) { undo() }
+                        ActionIcon(Icons.Default.Delete, "Erase", tint = EraseColor, enabled = current != null) { erase() }
+                    }
                 }
             }
         }
         infoMedia?.let { InfoDialog(it) { infoMedia = null } }
     }
-}
-
-private data class SafePad(val l: Dp, val t: Dp, val r: Dp, val b: Dp) {
-    fun plus(d: Dp) = SafePad(l + d, t + d, r + d, b + d)
-}
-
-private fun nextRepeat(r: RepeatKind) = when (r) {
-    RepeatKind.ONE -> RepeatKind.FOLDER
-    RepeatKind.FOLDER -> RepeatKind.OFF
-    RepeatKind.OFF -> RepeatKind.ONE
-}
-
-private fun nextOrient(o: Int) = when (o) { 0 -> 90; 90 -> 270; else -> 0 }
-
-@Composable
-private fun MediaActions(
-    vertical: Boolean, enabled: Boolean, canUndo: Boolean,
-    onInfo: () -> Unit, onShare: () -> Unit, onCopy: () -> Unit, onCut: () -> Unit,
-    isFav: Boolean, onFav: () -> Unit,
-    onUndo: () -> Unit, onErase: () -> Unit
-) {
-    val items: @Composable () -> Unit = {
-        ActionIcon(Icons.Default.Info, "Info detail", enabled = enabled, compact = vertical, onClick = onInfo)
-        ActionIcon(Icons.Default.Share, "Bagikan", enabled = enabled, compact = vertical, onClick = onShare)
-        ActionIcon(Icons.Default.ContentCopy, "Salin", enabled = enabled, compact = vertical, onClick = onCopy)
-        ActionIcon(Icons.Default.ContentCut, "Potong", enabled = enabled, compact = vertical, onClick = onCut)
-        ActionIcon(
-            if (isFav) Icons.Default.Star else Icons.Default.StarBorder, "Favorit",
-            tint = if (isFav) FavColor else Color.White, enabled = enabled, compact = vertical, onClick = onFav
-        )
-        ActionIcon(Icons.Default.Undo, "Undo", enabled = canUndo, compact = vertical, onClick = onUndo)
-        ActionIcon(Icons.Default.Delete, "Erase", tint = EraseColor, enabled = enabled, compact = vertical, onClick = onErase)
-    }
-    if (vertical) Column(horizontalAlignment = Alignment.CenterHorizontally) { items() }
-    else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { items() }
 }
 
 @Composable
@@ -524,10 +336,9 @@ private fun ActionIcon(
     desc: String,
     tint: Color = Color.White,
     enabled: Boolean = true,
-    compact: Boolean = false,
     onClick: () -> Unit
 ) {
-    IconButton(onClick = onClick, enabled = enabled, modifier = if (compact) Modifier.size(40.dp) else Modifier) {
+    IconButton(onClick = onClick, enabled = enabled) {
         Icon(icon, desc, tint = if (enabled) tint else tint.copy(alpha = 0.35f))
     }
 }
@@ -538,8 +349,6 @@ private fun MediaPage(
     m: Media,
     active: Boolean,
     player: ExoPlayer,
-    alignCenter: Boolean,
-    alphaBg: Int,
     savedRot: Int,
     onRotated: (Int) -> Unit,
     onTap: () -> Unit,
@@ -553,93 +362,15 @@ private fun MediaPage(
     val tapCb by rememberUpdatedState(onTap)
     val zoomCb by rememberUpdatedState(onZoomed)
     val rotCb by rememberUpdatedState(onRotated)
-    val alignCb by rememberUpdatedState(alignCenter)
     val isZoomed = scale > 1.01f
-
-    // Double tap seek ala YouTube: 1 dtk per ketukan, tiap 2 ketukan langkahnya x2 (1,1,2,2,4,4,8,8,...)
-    var seekSide by remember { mutableIntStateOf(0) }
-    var seekCount by remember { mutableIntStateOf(0) }
-    var seekTotal by remember { mutableIntStateOf(0) }
-    var seekTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(seekTick) {
-        if (seekTick > 0) {
-            delay(700)
-            seekSide = 0; seekCount = 0; seekTotal = 0
-        }
-    }
-    val doSeek: (Int) -> Unit = { dir ->
-        if (dir != seekSide) { seekSide = dir; seekCount = 0; seekTotal = 0 }
-        seekCount++
-        val step = minOf(1 shl ((seekCount - 1) / 2), 64)
-        seekTotal += step
-        val d = player.duration
-        val target = player.currentPosition + dir * step * 1000L
-        player.seekTo(if (d > 0) target.coerceIn(0L, d) else target.coerceAtLeast(0L))
-        seekTick++
-    }
-    val doZoom: (Offset, Offset) -> Unit = { p, c ->
-        if (scale > 1.01f) {
-            scale = 1f
-            offset = Offset.Zero
-        } else {
-            val focus = p - c
-            offset = if (alignCb) Offset.Zero else focus - focus * 2.5f
-            scale = 2.5f
-        }
-    }
-    val doZoomCb by rememberUpdatedState(doZoom)
-    val doSeekCb by rememberUpdatedState(doSeek)
-    val seekActive by rememberUpdatedState(seekSide != 0)
-    LaunchedEffect(alignCenter) { if (alignCenter && m.isVideo) offset = Offset.Zero }
 
     LaunchedEffect(isZoomed, active) { if (active) zoomCb(isZoomed) }
     LaunchedEffect(active) {
         if (!active) { scale = 1f; offset = Offset.Zero }
     }
 
-    val tapModifier = if (m.isVideo) {
-        Modifier.pointerInput(Unit) {
-            var lastTap = 0L
-            var pending: Job? = null
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                var tap = true
-                val ok = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                    while (true) {
-                        val e = awaitPointerEvent()
-                        if (e.changes.size > 1 || e.changes.any { it.isConsumed }) { tap = false; break }
-                        val c = e.changes[0]
-                        if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) { tap = false; break }
-                        if (c.changedToUp()) break
-                    }
-                    true
-                }
-                if (ok == null || !tap) return@awaitEachGesture
-                val now = System.currentTimeMillis()
-                val dir = if (down.position.x < size.width / 2f) -1 else 1
-                val inCenter = down.position.x > size.width / 3f && down.position.x < size.width * 2f / 3f
-                if (seekActive || (pending != null && now - lastTap < 300L)) {
-                    pending?.cancel()
-                    pending = null
-                    lastTap = 0L
-                    if (inCenter && !seekActive) {
-                        // double tap di tengah: zoom in / kembali ke skala awal
-                        doZoomCb(down.position, Offset(size.width / 2f, size.height / 2f))
-                    } else {
-                        doSeekCb(dir)
-                    }
-                } else {
-                    lastTap = now
-                    pending = scope.launch {
-                        delay(300)
-                        pending = null
-                        tapCb()
-                    }
-                }
-            }
-        }
-    } else {
-        Modifier.pointerInput(Unit) {
+    val gesture = Modifier
+        .pointerInput(Unit) {
             detectTapGestures(
                 onTap = { tapCb() },
                 onDoubleTap = { p ->
@@ -655,9 +386,6 @@ private fun MediaPage(
                 }
             )
         }
-    }
-
-    val gesture = tapModifier
         .pointerInput(allowRotate) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
@@ -676,8 +404,7 @@ private fun MediaPage(
                         val center = Offset(size.width / 2f, size.height / 2f)
                         val focus = event.calculateCentroid(useCurrent = false) - center
                         // titik di antara dua jari tetap di tempatnya
-                        offset = if (!allowRotate && alignCb) Offset.Zero
-                        else focus - (focus - offset) * (newScale / scale) + pan
+                        offset = focus - (focus - offset) * (newScale / scale) + pan
                         scale = newScale
                         if (allowRotate) {
                             rotAcc += angle
@@ -686,7 +413,7 @@ private fun MediaPage(
                             if (unlocked) rotDeg += angle
                         }
                         event.changes.forEach { if (it.positionChanged()) it.consume() }
-                    } else if (pressed == 1 && scale > 1.01f && !(!allowRotate && alignCb)) {
+                    } else if (pressed == 1 && scale > 1.01f) {
                         val pan = event.calculatePan()
                         if (pan != Offset.Zero) {
                             offset += pan
@@ -735,57 +462,8 @@ private fun MediaPage(
 
     Box(Modifier.fillMaxSize().then(gesture), Alignment.Center) {
         Box(Modifier.fillMaxSize().then(layer), Alignment.Center) {
-            if (m.mayHaveAlpha && m.ratio > 0f) AlphaBackdrop(alphaBg, Modifier.aspectRatio(m.ratio))
             AsyncImage(m.uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             if (m.isVideo && active) VideoSurface(player, m.ratio)
-        }
-        if (m.isVideo && seekSide != 0) {
-            Box(
-                Modifier.align(if (seekSide < 0) Alignment.CenterStart else Alignment.CenterEnd).fillMaxWidth(0.5f),
-                Alignment.Center
-            ) {
-            Column(
-                Modifier.background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(
-                    if (seekSide < 0) Icons.Default.FastRewind else Icons.Default.FastForward, null,
-                    tint = Color.White, modifier = Modifier.size(32.dp)
-                )
-                Text("${if (seekSide < 0) "-" else "+"}${seekTotal} dtk", color = Color.White,
-                    style = MaterialTheme.typography.titleMedium)
-            }
-            }
-        }
-    }
-}
-
-/** Latar di belakang foto transparan: 0 = papan catur (kotak terang dan gelap), 1 = putih, 2 = hitam. */
-@Composable
-private fun AlphaBackdrop(mode: Int, modifier: Modifier) {
-    Canvas(modifier) {
-        when (mode) {
-            1 -> drawRect(Color.White)
-            2 -> drawRect(Color.Black)
-            else -> {
-                val cell = 10.dp.toPx()
-                drawRect(Color(0xFF9E9E9E))
-                var y = 0
-                while (y * cell < size.height) {
-                    var x = 0
-                    while (x * cell < size.width) {
-                        if ((x + y) % 2 == 0) {
-                            drawRect(
-                                Color(0xFFE6E6E6), Offset(x * cell, y * cell),
-                                Size(minOf(cell, size.width - x * cell), minOf(cell, size.height - y * cell))
-                            )
-                        }
-                        x++
-                    }
-                    y++
-                }
-            }
         }
     }
 }
@@ -812,41 +490,23 @@ private fun VideoSurface(player: ExoPlayer, initialRatio: Float) {
 }
 
 @Composable
-private fun DoubleTapIcon(icon: ImageVector, desc: String, onSingle: () -> Unit, onDouble: () -> Unit) {
-    val single by rememberUpdatedState(onSingle)
-    val double by rememberUpdatedState(onDouble)
-    Box(
-        Modifier.size(40.dp).pointerInput(Unit) {
-            detectTapGestures(onTap = { single() }, onDoubleTap = { double() })
-        },
-        Alignment.Center
-    ) { Icon(icon, desc, tint = Color.White) }
-}
-
-@Composable
-private fun SpeedButton(vertical: Boolean, speed: Float, onSpeed: (Float) -> Unit, onTouch: () -> Unit) {
-    var speedMenu by remember { mutableStateOf(false) }
-    Box {
-        OptButton(vertical, Icons.Default.Speed, speedText(speed), "Kecepatan") { speedMenu = true; onTouch() }
-        DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
-            Speeds.forEach { s ->
-                DropdownMenuItem(
-                    text = { Text(speedText(s) + if (s == speed) "  ✓" else "") },
-                    onClick = { speedMenu = false; onSpeed(s) }
-                )
-            }
-        }
-    }
-}
-
-/** Slider paling bawah: tombol play/pause di kiri, slider panjang, waktu di kanan. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SeekBar(player: ExoPlayer, large: Boolean, onToggle: () -> Unit, onTouch: () -> Unit) {
+private fun VideoBar(
+    player: ExoPlayer,
+    muted: Boolean,
+    onMute: () -> Unit,
+    speed: Float,
+    onSpeed: (Float) -> Unit,
+    repeat: RepeatKind,
+    onRepeat: () -> Unit,
+    orient: Int,
+    onOrient: () -> Unit,
+    onTouch: () -> Unit
+) {
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(true) }
     var drag by remember { mutableStateOf<Float?>(null) }
+    var speedMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(player) {
         while (true) {
@@ -856,100 +516,66 @@ private fun SeekBar(player: ExoPlayer, large: Boolean, onToggle: () -> Unit, onT
             delay(200)
         }
     }
-    val slideSrc = remember { MutableInteractionSource() }
-    Row(
-        Modifier.fillMaxWidth().padding(start = if (large) 0.dp else 4.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (large) {
-            // lebar 40dp = sama dengan kolom tombol kiri, supaya ikon play/pause sejajar dengan tombol di atasnya
-            Box(Modifier.width(40.dp).height(72.dp), Alignment.Center) {
-                IconButton(onClick = onToggle, modifier = Modifier.requiredSize(72.dp)) {
-                    Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause",
-                        tint = Color.White, modifier = Modifier.size(48.dp))
+    val white = ButtonDefaults.textButtonColors(contentColor = Color.White)
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = {
+                if (player.playbackState == Player.STATE_ENDED) {
+                    player.seekTo(0)
+                    player.play()
+                } else {
+                    player.playWhenReady = !player.playWhenReady
                 }
-            }
-        } else {
-            IconButton(onClick = onToggle) {
+                onTouch()
+            }) {
                 Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", tint = Color.White)
             }
+            Slider(
+                value = (drag ?: position.toFloat()).coerceAtMost(duration.coerceAtLeast(1L).toFloat()),
+                onValueChange = { drag = it; player.seekTo(it.toLong()); onTouch() },
+                onValueChangeFinished = { drag?.let { position = it.toLong() }; drag = null },
+                valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
+                modifier = Modifier.weight(1f)
+            )
+            Text(" ${durationText(position)}/${durationText(duration)} ", color = Color.White,
+                style = MaterialTheme.typography.labelSmall)
+            IconButton(onClick = onMute) {
+                Icon(if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, "Mute", tint = Color.White)
+            }
         }
-        Slider(
-            value = (drag ?: position.toFloat()).coerceAtMost(duration.coerceAtLeast(1L).toFloat()),
-            onValueChange = { drag = it; player.seekTo(it.toLong()); onTouch() },
-            onValueChangeFinished = { drag?.let { position = it.toLong() }; drag = null },
-            valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
-            interactionSource = slideSrc,
-            thumb = {
-                SliderDefaults.Thumb(
-                    interactionSource = slideSrc,
-                    thumbSize = if (large) DpSize(10.dp, 10.dp) else DpSize(20.dp, 20.dp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                TextButton(onClick = { speedMenu = true; onTouch() }, colors = white) {
+                    Icon(Icons.Default.Speed, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(speedText(speed))
+                }
+                DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
+                    Speeds.forEach { s ->
+                        DropdownMenuItem(
+                            text = { Text(speedText(s) + if (s == speed) "  ✓" else "") },
+                            onClick = { speedMenu = false; onSpeed(s) }
+                        )
+                    }
+                }
+            }
+            TextButton(onClick = onRepeat, colors = white) {
+                Icon(
+                    if (repeat == RepeatKind.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat, null,
+                    Modifier.size(18.dp),
+                    tint = if (repeat == RepeatKind.OFF) Color.White.copy(alpha = 0.45f) else Color.White
                 )
-            },
-            modifier = Modifier.weight(1f).then(if (large) Modifier.height(28.dp) else Modifier)
-        )
-        Text(" ${durationText(position)}/${durationText(duration)} ", color = Color.White,
-            style = MaterialTheme.typography.labelSmall)
-    }
-}
-
-@Composable
-private fun OptButton(
-    vertical: Boolean, icon: ImageVector, label: String, desc: String,
-    tint: Color = Color.White, onClick: () -> Unit
-) {
-    if (vertical) {
-        IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) { Icon(icon, desc, tint = tint) }
-    } else {
-        TextButton(
-            onClick = onClick,
-            colors = ButtonDefaults.textButtonColors(contentColor = tint),
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
-        ) {
-            Icon(icon, desc, Modifier.size(18.dp))
-            Spacer(Modifier.width(3.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                Spacer(Modifier.width(4.dp))
+                Text("Repeat: ${repeat.label}")
+            }
+            TextButton(onClick = onOrient, colors = white) {
+                Icon(Icons.Default.ScreenRotation, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (orient == 0) "Landscape" else "Potret")
+            }
         }
     }
-}
-
-/** Opsi video: kecepatan, repeat, mute, align center (zoom), putar layar. Potret = baris, landscape = kolom di kanan. */
-@Composable
-private fun VideoOptions(
-    vertical: Boolean,
-    player: ExoPlayer,
-    muted: Boolean,
-    onMute: () -> Unit,
-    speed: Float,
-    onSpeed: (Float) -> Unit,
-    repeat: RepeatKind,
-    onRepeat: () -> Unit,
-    alignCenter: Boolean,
-    onAlign: () -> Unit,
-    land: Boolean,
-    onOrient: () -> Unit,
-    onTouch: () -> Unit
-) {
-    val accent = Color(0xFF64B5F6)
-    val items: @Composable () -> Unit = {
-        SpeedButton(vertical, speed, onSpeed, onTouch)
-        OptButton(
-            vertical, if (repeat == RepeatKind.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-            repeat.label, "Repeat: ${repeat.label}",
-            tint = if (repeat == RepeatKind.OFF) Color.White.copy(alpha = 0.45f) else Color.White, onClick = onRepeat
-        )
-        OptButton(
-            vertical, if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-            if (muted) "Mute" else "Suara", "Mute", onClick = onMute
-        )
-        OptButton(
-            vertical, if (alignCenter) Icons.Default.CenterFocusStrong else Icons.Default.CenterFocusWeak,
-            "Tengah", "Zoom tetap di tengah", tint = if (alignCenter) accent else Color.White, onClick = onAlign
-        )
-        OptButton(vertical, Icons.Default.ScreenRotation, if (land) "Potret" else "Landscape", "Putar layar", onClick = onOrient)
-    }
-    if (vertical) Column(horizontalAlignment = Alignment.CenterHorizontally) { items() }
-    else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) { items() }
 }
 
 @Composable
