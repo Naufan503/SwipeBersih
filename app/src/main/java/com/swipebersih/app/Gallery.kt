@@ -67,9 +67,9 @@ const val MaxCols = 40
  */
 const val OpenCols = 12
 
-private sealed interface Cell
-private data class HeaderCell(val label: String, val id: String) : Cell
-private data class TileCell(val m: Media) : Cell
+internal sealed interface Cell
+internal data class HeaderCell(val label: String, val id: String) : Cell
+internal data class TileCell(val m: Media) : Cell
 
 private fun buildCells(items: List<Media>, headers: Boolean, withFolder: Boolean = false): List<Cell> {
     if (!headers) return items.map { TileCell(it) }
@@ -152,6 +152,16 @@ fun MediaGrid(
     BoxWithConstraints(modifier) {
         val gap = if (cols > 12) 1.dp else 2.dp
         val tilePx = with(density) { ((maxWidth - gap * (cols - 1)) / cols).roundToPx() }.coerceAtLeast(1)
+        if (coarse) {
+            // Grid rapat: satu Canvas yang menggambar dari lembar thumbnail mini (lihat CoarseGrid.kt)
+            CoarseGrid(
+                cells = cells, cols = cols, colsF = colsF, gridState = state, selection = selection,
+                widthPx = constraints.maxWidth.toFloat(), heightPx = constraints.maxHeight.toFloat(),
+                onMarquee = { marquee = it }, blink = { blink() }
+            )
+        } else {
+        // kembali dari grid rapat: lanjut dari sel paling atas terakhir
+        LaunchedEffect(Unit) { GridAnchors.take(state)?.let { state.scrollToItem(it) } }
         LazyVerticalGrid(
             columns = GridCells.Fixed(cols),
             state = state,
@@ -382,6 +392,7 @@ fun MediaGrid(
             }
         }
         FastScroller(state, cells, scope)
+        }
         Canvas(Modifier.fillMaxSize()) {
             val a = flash.value
             if (a > 0f) drawRect(Color(0xFF64B5F6).copy(alpha = a), style = Stroke(6.dp.toPx()))

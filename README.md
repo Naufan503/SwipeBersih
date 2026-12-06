@@ -96,7 +96,7 @@ Judul layar, isi penampil, dan tombol Swipe selalu mengikuti tampilan yang aktif
 | | |
 |---|---|
 | 🔍 **Cubit untuk zoom grid** | Dari 1 sampai 40 kolom. Di 1 kolom, foto tampil utuh sesuai rasio aslinya |
-| 🎯 **Buka media di 12 kolom atau kurang** | Di 13 kolom ke atas tile hanya digambar (supaya ringan) dan tidak bisa dibuka. Tile di sana hanya gambar yang berjarak di atas satu latar hitam, tanpa border dan tanpa kotak kosong per tile (celahnya transparan). Ketuk tile di sana memunculkan kedipan border biru di tepi grid dan pesan kecil di bawah. Cubit sampai 12 kolom atau kurang, border berkedip lagi sebagai tanda tile sudah bisa dibuka |
+| 🎯 **Buka media di 12 kolom atau kurang** | Di 13 kolom ke atas tile hanya digambar (supaya ringan) dan tidak bisa dibuka. Grid di sana digambar dalam satu Canvas dari thumbnail mini yang tersimpan di perangkat (lihat bagian *Thumbnail mini*), tanpa border dan tanpa kotak kosong per tile (celahnya transparan). Ketuk tile di sana memunculkan kedipan border biru di tepi grid dan pesan kecil di bawah. Cubit sampai 12 kolom atau kurang, border berkedip lagi sebagai tanda tile sudah bisa dibuka |
 | ✋ **Select di grid rapat** | Tahan tile untuk mulai memilih. Saat mode Select aktif, satu ketukan = pilih |
 | 📅 **Pembatas hari** | Tiap hari diberi judul, misalnya "Minggu • 6 Des 2026" |
 | 🧷 **Posisi scroll diingat** | Buka foto di tengah galeri, lalu kembali: kamu tetap di tempat yang sama. Berlaku juga setelah keluar dari mode Swipe, dan untuk tiap tab dan tiap album |
@@ -244,6 +244,14 @@ Bisa juga lewat Android Studio: **Build > Build APK**.
 | Gradle | 8.9 |
 | Android Gradle Plugin | 8.7.3 |
 
+## Thumbnail mini
+
+Untuk grid rapat (13 kolom ke atas), Pilah membuat thumbnail 64px untuk semua media dan menyimpannya
+dalam lembar WebP (64 thumbnail per lembar) di penyimpanan aplikasi, sekitar 40-60 MB untuk 19 ribu media.
+Pembuatan pertama jalan di latar belakang dari media terbaru ke terlama dan bisa dilanjutkan bila aplikasi
+ditutup; selama belum selesai, muncul keterangan "Menyiapkan pratinjau" dan tile yang belum siap tampil
+kosong. Menghapus data aplikasi menghapus cache ini dan dibuat ulang otomatis.
+
 ## Privasi dan izin
 
 Aplikasi **tidak meminta izin internet**. Semua proses terjadi di perangkatmu.
@@ -273,6 +281,8 @@ Folder `app/src/main/java/com/swipebersih/app/`
 | `Gallery.kt` | Grid galeri, slider cepat, mode select, daftar dan isi album |
 | `Favorites.kt` | Tab Favorit |
 | `Thumb.kt` | Thumbnail kecil dan cache memori |
+| `ThumbSheets.kt` | Cache thumbnail mini (lembar WebP) untuk grid rapat |
+| `CoarseGrid.kt` | Grid rapat berbasis Canvas: scroll, cubit, ketuk, seret-pilih |
 | `Swipe.kt` | Mode swipe Keep/Erase |
 | `Viewer.kt` | Zoom dan video untuk mode swipe |
 | `FullViewer.kt` | Penampil layar penuh |

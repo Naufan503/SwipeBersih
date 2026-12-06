@@ -151,6 +151,8 @@ fun App() {
         return
     }
     val existing = remember(media) { media.mapTo(HashSet()) { it.key } as Set<String> }
+    // Thumbnail mini untuk grid rapat dibuat/dilanjutkan di latar belakang
+    LaunchedEffect(media) { ThumbSheets.sync(context, media) }
 
     fun paste(folder: String) {
         val c = clipboard ?: return

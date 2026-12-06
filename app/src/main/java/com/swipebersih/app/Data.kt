@@ -27,6 +27,8 @@ data class Media(
 ) {
     // dihitung sekali; sebelumnya membuat String baru setiap dibaca (ribuan kali per scroll)
     val key: String = uri.toString()
+    /** id MediaStore + jenis (foto/video), dipakai sebagai kunci cache thumbnail mini */
+    val tid: Long = ContentUris.parseId(uri) * 2 + (if (isVideo) 1 else 0)
     /** lebar / tinggi setelah orientasi; 0 jika tidak diketahui */
     val ratio: Float get() = if (width > 0 && height > 0) width.toFloat() / height else 0f
     /** Format foto yang bisa punya piksel transparan (PNG, WebP, GIF, AVIF) */
