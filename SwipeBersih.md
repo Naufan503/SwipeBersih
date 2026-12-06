@@ -5,7 +5,7 @@ Status (6 Des 2026): sudah dicoba pemilik app dan berjalan normal. Checklist di 
 ## Kebutuhan (dari pemilik app)
 - Hapus foto/video cepat: swipe atau tombol Keep, Undo (tengah), Erase.
 - Tombol berdekatan untuk satu tangan, bisa dipindah ke kiri atau kanan.
-- Atas: nama folder, thumbnail dengan ikon warna keep/erase.
+- Atas: nama folder dan tombol panel Erase. Thumbnail (ikon warna keep/erase) di bawah, dekat tombol.
 - Grouping per bulan, minggu, folder; urut tanggal atau ukuran.
 - Menandai hanya mencatat lokasi file. Tanda tersimpan setelah app ditutup.
 - Panel Erase: restore/batal, hapus permanen dengan verifikasi.
@@ -53,3 +53,4 @@ Kirim juga file ini bersama ZIP kode terbaru.
 ## Riwayat
 - 1.0: versi awal.
 - 1.1 (belum di-build/dites): total file dan size yang ditandai di samping tombol Erase; posisi dan total size folder di atas; tanggal, size media, status KEEP/ERASE di bawah; opsi lewati yang sudah ditandai (disimpan); label swipe berkotak.
+- 1.2 (belum di-build/dites): deretan thumbnail dipindah ke bawah, di atas tombol.

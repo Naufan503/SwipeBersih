@@ -197,7 +197,6 @@ fun App() {
                 }
                 Picker(sort.label, Sort.entries.map { it.label }) { sort = Sort.entries[it]; resetPosition() }
             }
-            Strip(items, index, erased, kept) { if (!zoomed) currentKey = items[it].key }
         }
 
         // zIndex lebih tinggi: foto yang di-zoom digambar di atas area lain
@@ -232,6 +231,10 @@ fun App() {
                     modifier = Modifier.border(2.dp, color, RoundedCornerShape(8.dp))
                         .padding(horizontal = 16.dp, vertical = 4.dp))
             }
+        }
+
+        Box(ui.fillMaxWidth().padding(top = 8.dp)) {
+                Strip(items, index, erased, kept) { if (!zoomed) currentKey = items[it].key }
         }
 
         Row(
