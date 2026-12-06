@@ -1,6 +1,11 @@
 package com.swipebersih.app
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -20,7 +25,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -28,7 +40,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
@@ -64,10 +79,23 @@ private fun TileBadge(text: String, modifier: Modifier) {
     )
 }
 
+/** Status mode select satu layar galeri. */
+class SelectionState {
+    var active by mutableStateOf(false)
+    var keys by mutableStateOf<Set<String>>(emptySet())
+    fun exit() { active = false; keys = emptySet() }
+    fun start(key: String? = null) { active = true; if (key != null) keys = keys + key }
+    fun toggle(key: String) { keys = if (key in keys) keys - key else keys + key }
+}
+
+private val SelectBlue = Color(0xFF2196F3)
+
 /**
  * Grid galeri. Cubit dua jari untuk mengubah jumlah kolom (1..MaxCols).
- * Kolom > 1: kotak, thumbnail kecil dari cache sistem. Kolom = 1: satu foto per baris, rasio asli.
+ * Thumbnail selalu diminta sebesar kotaknya di layar. Mode select: ketuk = pilih, geser atas-bawah = scroll,
+ * geser kiri-kanan = drag selection (mulai dari item belum terpilih = memilih, dari item terpilih = melepas).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MediaGrid(
     items: List<Media>,
@@ -75,12 +103,19 @@ fun MediaGrid(
     showSize: Boolean,
     colsF: MutableFloatState,
     onOpen: (Media) -> Unit,
+    selection: SelectionState,
     modifier: Modifier = Modifier
 ) {
     val cells = remember(items, headers) { buildCells(items, headers) }
     val cols = colsF.floatValue.roundToInt().coerceIn(1, MaxCols)
     val state = rememberLazyGridState()
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val selecting = selection.active
+    val selected = selection.keys
+    val selectedNow by rememberUpdatedState(selected)
+    var marquee by remember { mutableStateOf<Rect?>(null) }
 
     BoxWithConstraints(modifier) {
         val gap = if (cols > 12) 1.dp else 2.dp
@@ -90,21 +125,123 @@ fun MediaGrid(
             state = state,
             horizontalArrangement = Arrangement.spacedBy(gap),
             verticalArrangement = Arrangement.spacedBy(gap),
-            modifier = Modifier.fillMaxSize().pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    do {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (event.changes.count { it.pressed } >= 2) {
-                            val zoom = event.calculateZoom()
-                            if (zoom != 1f) {
-                                colsF.floatValue = (colsF.floatValue / zoom).coerceIn(1f, MaxCols.toFloat())
+            modifier = Modifier.fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.count { it.pressed } >= 2) {
+                                val zoom = event.calculateZoom()
+                                if (zoom != 1f) {
+                                    colsF.floatValue = (colsF.floatValue / zoom).coerceIn(1f, MaxCols.toFloat())
+                                }
+                                event.changes.forEach { it.consume() }
                             }
-                            event.changes.forEach { it.consume() }
-                        }
-                    } while (event.changes.any { it.pressed })
+                        } while (event.changes.any { it.pressed })
+                    }
                 }
-            }
+                .pointerInput(selecting) {
+                    if (!selecting) return@pointerInput
+                    val edge = 72.dp.toPx()
+                    var anchorX = 0f
+                    var startY = 0f
+                    var curX = 0f
+                    var curY = 0f
+                    var scrolled = 0f
+                    var selectMode = true
+                    var base: Set<String> = emptySet()
+                    var rectSet: Set<String> = emptySet()
+
+                    fun tileAt(x: Float, y: Float): String? {
+                        for (info in state.layoutInfo.visibleItemsInfo) {
+                            val k = info.key as? String ?: continue
+                            if (!k.startsWith("content:")) continue
+                            val l = info.offset.x
+                            val t = info.offset.y
+                            if (x >= l && x < l + info.size.width && y >= t && y < t + info.size.height) return k
+                        }
+                        return null
+                    }
+
+                    fun recompute() {
+                        val ay = startY - scrolled
+                        val rect = Rect(minOf(anchorX, curX), minOf(ay, curY), maxOf(anchorX, curX), maxOf(ay, curY))
+                        marquee = rect
+                        val hit = HashSet<String>()
+                        val visKeys = HashSet<String>()
+                        for (info in state.layoutInfo.visibleItemsInfo) {
+                            val k = info.key as? String ?: continue
+                            if (!k.startsWith("content:")) continue
+                            visKeys += k
+                            val l = info.offset.x.toFloat()
+                            val t = info.offset.y.toFloat()
+                            if (l + info.size.width > rect.left && l < rect.right &&
+                                t + info.size.height > rect.top && t < rect.bottom
+                            ) hit += k
+                        }
+                        // item di luar layar tetap seperti sebelumnya
+                        rectSet = (rectSet - visKeys) + hit
+                        selection.keys = if (selectMode) base + rectSet else base - rectSet
+                    }
+
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val slop = viewConfiguration.touchSlop
+                        var started = false
+                        var vertical = false
+                        var job: Job? = null
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.count { it.pressed } >= 2) {
+                                vertical = true
+                                if (started) { started = false; job?.cancel(); marquee = null }
+                            }
+                            val c = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!started && !vertical) {
+                                val d = c.position - down.position
+                                if (d.getDistance() > slop) {
+                                    if (abs(d.x) > abs(d.y)) {
+                                        started = true
+                                        anchorX = down.position.x
+                                        startY = down.position.y
+                                        scrolled = 0f
+                                        base = selectedNow
+                                        rectSet = emptySet()
+                                        val first = tileAt(down.position.x, down.position.y)
+                                        selectMode = first == null || first !in base
+                                        job = scope.launch {
+                                            while (true) {
+                                                delay(16)
+                                                val h = size.height.toFloat()
+                                                val dy = when {
+                                                    curY < edge -> -(edge - curY) / edge * 28f
+                                                    curY > h - edge -> (curY - (h - edge)) / edge * 28f
+                                                    else -> 0f
+                                                }
+                                                if (dy != 0f) {
+                                                    scrolled += state.scrollBy(dy)
+                                                    recompute()
+                                                }
+                                            }
+                                        }
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } else {
+                                        vertical = true
+                                    }
+                                }
+                            }
+                            if (started) {
+                                curX = c.position.x
+                                curY = c.position.y
+                                recompute()
+                                c.consume()
+                            }
+                        } while (event.changes.any { it.pressed })
+                        job?.cancel()
+                        marquee = null
+                    }
+                }
         ) {
             items(
                 cells,
@@ -120,23 +257,52 @@ fun MediaGrid(
                     )
                 } else if (c is TileCell) {
                     val m = c.m
-                    if (cols == 1) {
-                        val r = if (m.ratio > 0f) m.ratio else 1.5f
-                        Box(Modifier.fillMaxWidth().aspectRatio(r).clickable { onOpen(m) }) {
-                            AsyncImage(m.uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    val sel = m.key in selected
+                    val frame = if (cols == 1) {
+                        Modifier.fillMaxWidth().aspectRatio(if (m.ratio > 0f) m.ratio else 1.5f)
+                    } else {
+                        Modifier.aspectRatio(1f)
+                    }
+                    Box(
+                        frame.combinedClickable(
+                            onClick = { if (selection.active) selection.toggle(m.key) else onOpen(m) },
+                            onLongClick = {
+                                if (!selection.active) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selection.start(m.key)
+                                }
+                            }
+                        )
+                    ) {
+                        if (cols == 1) {
+                            val hPx = (tilePx / (if (m.ratio > 0f) m.ratio else 1.5f)).roundToInt().coerceAtLeast(1)
+                            Thumb(m, tilePx, Modifier.fillMaxSize(), heightPx = hPx)
+                        } else {
+                            Thumb(m, tilePx, Modifier.fillMaxSize())
+                        }
+                        if (cols <= 10) {
                             if (m.isVideo) TileBadge(durationText(m.durationMs), Modifier.align(Alignment.BottomEnd))
                             if (showSize) TileBadge(sizeText(m.size), Modifier.align(Alignment.BottomStart))
                         }
-                    } else {
-                        Box(Modifier.aspectRatio(1f).clickable { onOpen(m) }) {
-                            Thumb(m, tilePx, Modifier.fillMaxSize())
-                            if (cols <= 10) {
-                                if (m.isVideo) TileBadge(durationText(m.durationMs), Modifier.align(Alignment.BottomEnd))
-                                if (showSize) TileBadge(sizeText(m.size), Modifier.align(Alignment.BottomStart))
+                        if (sel) {
+                            val bw = if (cols > 12) 1.5.dp else 3.dp
+                            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)).border(bw, Color.White))
+                            if (cols <= 12) {
+                                Icon(
+                                    Icons.Default.CheckCircle, null,
+                                    Modifier.align(Alignment.TopStart).padding(4.dp).size(if (cols > 6) 14.dp else 22.dp),
+                                    tint = Color.White
+                                )
                             }
                         }
                     }
                 }
+            }
+        }
+        marquee?.let { r ->
+            Canvas(Modifier.fillMaxSize()) {
+                drawRect(SelectBlue.copy(alpha = 0.22f), r.topLeft, Size(r.width, r.height))
+                drawRect(SelectBlue, r.topLeft, Size(r.width, r.height), style = Stroke(2.dp.toPx()))
             }
         }
     }
@@ -148,6 +314,50 @@ fun SwipeButton(onClick: () -> Unit) {
         Icon(Icons.Default.SwapHoriz, null, Modifier.size(18.dp))
         Spacer(Modifier.width(4.dp))
         Text("Swipe")
+    }
+}
+
+/** Tombol Select: ketuk = masuk / keluar mode select, tahan = pilih semua. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun SelectButton(selection: SelectionState, items: List<Media>) {
+    val haptic = LocalHapticFeedback.current
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).combinedClickable(
+            onClick = { if (selection.active) selection.exit() else selection.start() },
+            onLongClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                selection.active = true
+                selection.keys = items.mapTo(HashSet()) { it.key }
+            }
+        ),
+        Alignment.Center
+    ) {
+        Icon(
+            Icons.Default.Checklist, "Select",
+            tint = if (selection.active) SelectBlue else LocalContentColor.current
+        )
+    }
+}
+
+/** Aksi untuk item terpilih: salin, potong, erase. */
+@Composable
+fun SelectionActions(
+    selection: SelectionState,
+    items: List<Media>,
+    onErase: (List<Media>) -> Unit,
+    onClip: (List<Media>, Boolean) -> Unit
+) {
+    val chosen = remember(items, selection.keys) { items.filter { it.key in selection.keys } }
+    val none = chosen.isEmpty()
+    IconButton(onClick = { onClip(chosen, false); selection.exit() }, enabled = !none) {
+        Icon(Icons.Default.ContentCopy, "Salin")
+    }
+    IconButton(onClick = { onClip(chosen, true); selection.exit() }, enabled = !none) {
+        Icon(Icons.Default.ContentCut, "Potong")
+    }
+    IconButton(onClick = { onErase(chosen); selection.exit() }, enabled = !none) {
+        Icon(Icons.Default.Delete, "Erase", tint = if (none) LocalContentColor.current.copy(alpha = 0.38f) else EraseColor)
     }
 }
 
@@ -171,6 +381,18 @@ fun ScreenBar(
     }
 }
 
+@Composable
+private fun SelectionPrune(selection: SelectionState, items: List<Media>) {
+    LaunchedEffect(items) {
+        if (selection.keys.isNotEmpty()) {
+            val alive = items.mapTo(HashSet()) { it.key }
+            val kept = selection.keys.filterTo(HashSet()) { it in alive }
+            if (kept.size != selection.keys.size) selection.keys = kept
+        }
+    }
+    BackHandler(enabled = selection.active) { selection.exit() }
+}
+
 /** Tab Foto dan Video: semua media satu jenis, dipisah per hari. */
 @Composable
 fun MediaTab(
@@ -178,14 +400,24 @@ fun MediaTab(
     items: List<Media>,
     colsF: MutableFloatState,
     onOpen: (Media) -> Unit,
-    onSwipe: () -> Unit
+    onSwipe: () -> Unit,
+    onErase: (List<Media>) -> Unit,
+    onClip: (List<Media>, Boolean) -> Unit
 ) {
+    val selection = remember { SelectionState() }
+    SelectionPrune(selection, items)
     Column(Modifier.fillMaxSize()) {
-        ScreenBar(title, "${items.size} • ${sizeText(items.sumOf { it.size })}") { SwipeButton(onSwipe) }
+        ScreenBar(
+            if (selection.active) "${selection.keys.size} dipilih" else title,
+            "${items.size} • ${sizeText(items.sumOf { it.size })}"
+        ) {
+            if (selection.active) SelectionActions(selection, items, onErase, onClip) else SwipeButton(onSwipe)
+            SelectButton(selection, items)
+        }
         if (items.isEmpty()) {
             Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Tidak ada media") }
         } else {
-            MediaGrid(items, headers = true, showSize = false, colsF = colsF, onOpen = onOpen,
+            MediaGrid(items, headers = true, showSize = false, colsF = colsF, onOpen = onOpen, selection = selection,
                 modifier = Modifier.weight(1f).fillMaxWidth())
         }
     }
@@ -255,8 +487,12 @@ fun AlbumDetail(
     onBack: () -> Unit,
     onOpen: (List<Media>, Media) -> Unit,
     onSwipe: () -> Unit,
-    onPaste: () -> Unit
+    onPaste: () -> Unit,
+    onErase: (List<Media>) -> Unit,
+    onClip: (List<Media>, Boolean) -> Unit
 ) {
+    val selection = remember { SelectionState() }
+    SelectionPrune(selection, items)
     var sort by remember { mutableStateOf(runCatching { Sort.valueOf(store.albumSort) }.getOrDefault(Sort.NEWEST)) }
     var separators by remember { mutableStateOf(store.albumSeparators) }
     var menu by remember { mutableStateOf(false) }
@@ -265,11 +501,19 @@ fun AlbumDetail(
     val bySize = sort == Sort.LARGEST || sort == Sort.SMALLEST
 
     Column(Modifier.fillMaxSize()) {
-        ScreenBar(name, "${items.size} • ${sizeText(items.sumOf { it.size })}", onBack) {
-            if (clipboard != null) {
-                IconButton(onClick = onPaste) { Icon(Icons.Default.ContentPaste, "Tempel di sini") }
+        ScreenBar(
+            if (selection.active) "${selection.keys.size} dipilih" else name,
+            "${items.size} • ${sizeText(items.sumOf { it.size })}", onBack
+        ) {
+            if (selection.active) {
+                SelectionActions(selection, items, onErase, onClip)
+            } else {
+                if (clipboard != null) {
+                    IconButton(onClick = onPaste) { Icon(Icons.Default.ContentPaste, "Tempel di sini") }
+                }
+                SwipeButton(onSwipe)
             }
-            SwipeButton(onSwipe)
+            SelectButton(selection, items)
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Urutan dan tampilan") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -295,6 +539,7 @@ fun AlbumDetail(
         MediaGrid(
             sorted, headers = separators && dateSort, showSize = bySize, colsF = colsF,
             onOpen = { m -> onOpen(sorted, m) },
+            selection = selection,
             modifier = Modifier.weight(1f).fillMaxWidth()
         )
     }

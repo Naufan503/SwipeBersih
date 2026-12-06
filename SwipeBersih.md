@@ -76,3 +76,4 @@ Kirim juga file ini bersama ZIP kode terbaru.
 - Ikon baru: kartu foto miring + panah dua arah, monokrom (latar 0xFF202020). Adaptive icon + lapisan monochrome (tema ikon Android 13+) di res/drawable/ic_launcher_*.xml dan res/mipmap-anydpi/.
 - Artefak workflow: Pilah-apk.
 - [ ] Cek ikon di launcher (bulat, kotak, tema ikon)
+- 1.2 (belum di-build/dites): thumbnail diminta sesuai ukuran kotak di layar (tidak lebih), 1 kolom juga pakai thumbnail; mode select (tombol Select, tahan = pilih semua, tahan item, drag selection geser kiri-kanan, salin/potong/erase massal); viewer: area aman poni kamera, opsi video di kanan saat landscape, slider paling bawah, ketuk = play/pause, double tap seek 1,1,1,1,1,2,2,... dtk, toggle zoom tetap di tengah, geser antar video hanya saat UI tampil; salin/pindah memilih folder tujuan valid dan menampilkan alasan gagal.

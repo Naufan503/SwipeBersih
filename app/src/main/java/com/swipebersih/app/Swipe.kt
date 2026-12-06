@@ -339,7 +339,7 @@ private fun Strip(items: List<Media>, index: Int, erased: Set<String>, kept: Set
                     .padding(3.dp)
                     .clickable { onClick(i) }
             ) {
-                AsyncImage(m.uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                Thumb(m, 128, Modifier.fillMaxSize())
                 if (m.isVideo) Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp).align(Alignment.TopStart))
                 if (mark != null) {
                     Icon(

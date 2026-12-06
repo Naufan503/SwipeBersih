@@ -54,6 +54,17 @@ fun App() {
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
+    fun reportOps(results: List<OpResult>, verb: String) {
+        val ok = results.count { it.ok }
+        val firstError = results.firstOrNull { it.error != null }?.error
+        val text = when {
+            ok == results.size && firstError == null -> verb
+            ok == results.size -> "$verb. Catatan: $firstError"
+            else -> "$verb $ok dari ${results.size} file. Gagal: $firstError"
+        }
+        Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+    }
+
     fun reload() {
         scope.launch { all = withContext(Dispatchers.IO) { loadMedia(context) } }
     }
@@ -97,8 +108,14 @@ fun App() {
         moving = null
         if (result.resultCode == Activity.RESULT_OK && job != null) {
             scope.launch {
-                val ok = withContext(Dispatchers.IO) { job.first.count { moveMedia(context, it, job.second) } }
-                toast(if (ok == job.first.size) "Dipindah" else "Dipindah $ok dari ${job.first.size} file (folder tujuan mungkin tidak mendukung)")
+                val snapshot = all ?: emptyList()
+                val results = withContext(Dispatchers.IO) {
+                    job.first.map { m ->
+                        val dest = destRelPath(m, job.second, snapshot)
+                        if (dest == null) OpResult(false, "folder tujuan tidak dikenali") else moveMedia(context, m, dest)
+                    }
+                }
+                reportOps(results, "Dipindah")
                 clipboard = null
                 reload()
             }
@@ -114,21 +131,33 @@ fun App() {
 
     fun paste(folder: String) {
         val c = clipboard ?: return
-        val dest = media.firstOrNull { it.folder == folder && it.relPath.isNotBlank() }?.relPath
-        if (dest == null) { toast("Folder tujuan tidak dikenali"); return }
-        if (c.items.all { it.relPath == dest }) { toast("File sudah ada di folder ini"); return }
+        val dests = c.items.map { destRelPath(it, folder, media) }
+        if (dests.any { it == null }) { toast("Folder tujuan tidak dikenali"); return }
+        if (c.items.indices.all { c.items[it].relPath == dests[it] }) { toast("File sudah ada di folder ini"); return }
         if (c.cut) {
-            moving = c.items to dest
+            moving = c.items to folder
             val intent = MediaStore.createWriteRequest(context.contentResolver, c.items.map { it.uri })
             moveLauncher.launch(IntentSenderRequest.Builder(intent.intentSender).build())
         } else {
             scope.launch {
-                val ok = withContext(Dispatchers.IO) { c.items.count { copyMedia(context, it, dest) } }
-                toast(if (ok == c.items.size) "Disalin" else "Disalin $ok dari ${c.items.size} file (folder tujuan mungkin tidak mendukung)")
+                val results = withContext(Dispatchers.IO) {
+                    c.items.mapIndexed { i, m -> copyMedia(context, m, dests[i]!!) }
+                }
+                reportOps(results, "Disalin")
                 clipboard = null
                 reload()
             }
         }
+    }
+
+    fun eraseMany(list: List<Media>) {
+        val ks = list.mapTo(HashSet()) { it.key }
+        update(erased + ks, kept - ks)
+        toast("${list.size} file ditandai Erase")
+    }
+    fun clipMany(list: List<Media>, cut: Boolean) {
+        clipboard = Clip(list, cut)
+        toast((if (cut) "Dipotong " else "Disalin ") + "${list.size} file. Buka Album tujuan, ketuk ikon tempel")
     }
 
     // Mode swipe (keep / erase)
@@ -181,12 +210,16 @@ fun App() {
                 HomeTab.PHOTO -> MediaTab(
                     "Foto", photos, colsF,
                     onOpen = { m -> viewer = ViewerReq(photos, m.key) },
-                    onSwipe = { swipe = SwipeReq(1, null) }
+                    onSwipe = { swipe = SwipeReq(1, null) },
+                    onErase = { list -> eraseMany(list) },
+                    onClip = { list, cut -> clipMany(list, cut) }
                 )
                 HomeTab.VIDEO -> MediaTab(
                     "Video", videos, colsF,
                     onOpen = { m -> viewer = ViewerReq(videos, m.key) },
-                    onSwipe = { swipe = SwipeReq(2, null) }
+                    onSwipe = { swipe = SwipeReq(2, null) },
+                    onErase = { list -> eraseMany(list) },
+                    onClip = { list, cut -> clipMany(list, cut) }
                 )
                 HomeTab.ALBUM -> {
                     val name = album
@@ -206,7 +239,9 @@ fun App() {
                             onBack = { album = null },
                             onOpen = { list, m -> viewer = ViewerReq(list, m.key) },
                             onSwipe = { swipe = SwipeReq(0, name) },
-                            onPaste = { paste(name) }
+                            onPaste = { paste(name) },
+                            onErase = { list -> eraseMany(list) },
+                            onClip = { list, cut -> clipMany(list, cut) }
                         )
                     }
                 }

@@ -18,51 +18,81 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlin.math.max
 
 /**
- * Thumbnail kualitas rendah dari cache thumbnail sistem (ContentResolver.loadThumbnail).
- * Ukuran dibulatkan ke beberapa "bucket" supaya zoom-out ke puluhan kolom tetap ringan.
+ * Thumbnail dari cache thumbnail sistem (ContentResolver.loadThumbnail).
+ * Ukuran yang diminta = ukuran kotak di layar (piksel perangkat, dibulatkan ke kelipatan 8),
+ * jadi zoom-out ke puluhan kolom hanya memuat bitmap kecil. Bitmap yang terlalu besar
+ * dikecilkan sebelum masuk cache.
  */
 object ThumbCache {
-    private val buckets = intArrayOf(48, 96, 192, 384, 640)
-    private val cache = object : LruCache<String, Bitmap>(64 * 1024 * 1024) {
+    private val cache = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 10).toInt().coerceIn(16 * 1024 * 1024, 96 * 1024 * 1024)
+    ) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
     }
+    private val sizes = HashMap<String, MutableSet<Int>>()
 
-    fun bucketFor(px: Int): Int = buckets.firstOrNull { it >= px } ?: buckets.last()
+    fun bucketFor(px: Int): Int = (((px.coerceAtLeast(16)) + 7) / 8) * 8
 
-    /** Bitmap terbaik yang sudah ada di cache dengan ukuran >= bucket yang diminta. */
-    fun best(key: String, bucket: Int): Bitmap? {
-        for (b in buckets) {
-            if (b >= bucket) cache.get("$key@$b")?.let { return it }
-        }
-        return null
+    fun exact(key: String, bucket: Int): Bitmap? = cache.get("$key@$bucket")
+
+    /** Placeholder sementara: bitmap lain yang ukurannya masih wajar (0.5x sampai 2x). */
+    fun near(key: String, bucket: Int): Bitmap? {
+        val list = synchronized(sizes) { sizes[key]?.toList() } ?: return null
+        val b = list.filter { it in (bucket / 2)..(bucket * 2) }.minByOrNull { kotlin.math.abs(it - bucket) } ?: return null
+        return cache.get("$key@$b")
     }
 
-    fun load(context: Context, m: Media, bucket: Int): Bitmap? = try {
-        context.contentResolver.loadThumbnail(m.uri, Size(bucket, bucket), null)
-            .also { cache.put("${m.key}@$bucket", it) }
+    private fun put(key: String, bucket: Int, bmp: Bitmap) {
+        cache.put("$key@$bucket", bmp)
+        synchronized(sizes) { sizes.getOrPut(key) { HashSet() }.add(bucket) }
+    }
+
+    fun load(context: Context, m: Media, w: Int, h: Int): Bitmap? = try {
+        var bmp = context.contentResolver.loadThumbnail(m.uri, Size(w, h), null)
+        val over = max(bmp.width.toFloat() / w, bmp.height.toFloat() / h)
+        if (over > 1.25f) {
+            bmp = Bitmap.createScaledBitmap(
+                bmp, (bmp.width / over).toInt().coerceAtLeast(1), (bmp.height / over).toInt().coerceAtLeast(1), true
+            )
+        }
+        put(m.key, max(w, h), bmp)
+        bmp
     } catch (e: Exception) {
         null
     }
 }
 
-private val loadGate = Semaphore(6)
+private val loadGate = Semaphore(4)
 
+/** [px] = lebar kotak di layar (piksel). [heightPx] diisi jika kotak tidak persegi (mode 1 kolom). */
 @Composable
-fun Thumb(m: Media, px: Int, modifier: Modifier = Modifier) {
+fun Thumb(m: Media, px: Int, modifier: Modifier = Modifier, heightPx: Int = px) {
     val context = LocalContext.current
-    val bucket = ThumbCache.bucketFor(px)
-    val bmp by produceState<ImageBitmap?>(ThumbCache.best(m.key, bucket)?.asImageBitmap(), m.key, bucket) {
-        val cached = ThumbCache.best(m.key, bucket)
-        if (cached != null) {
-            value = cached.asImageBitmap()
+    val w = ThumbCache.bucketFor(px)
+    val h = ThumbCache.bucketFor(heightPx)
+    val bucket = max(w, h)
+    val bmp by produceState<ImageBitmap?>(
+        (ThumbCache.exact(m.key, bucket) ?: ThumbCache.near(m.key, bucket))?.asImageBitmap(), m.key, bucket
+    ) {
+        val hit = ThumbCache.exact(m.key, bucket)
+        if (hit != null) {
+            value = hit.asImageBitmap()
         } else {
+            // jeda singkat: saat cubit zoom ukuran berganti cepat, permintaan lama dibatalkan sebelum dimuat
+            delay(50)
             val loaded = withContext(Dispatchers.IO) {
-                loadGate.withPermit { ThumbCache.load(context, m, bucket) }
+                loadGate.withPermit {
+                    ensureActive()
+                    ThumbCache.load(context, m, w, h)
+                }
             }
             if (loaded != null) value = loaded.asImageBitmap()
         }
