@@ -19,6 +19,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -59,6 +60,11 @@ object ThumbSheets {
         private set
     var progressTotal by mutableIntStateOf(0)
         private set
+    /** Kemajuan pembuatan set ukuran. */
+    var sizeDone by mutableIntStateOf(0)
+        private set
+    var sizeTotal by mutableIntStateOf(0)
+        private set
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
@@ -67,13 +73,31 @@ object ThumbSheets {
     private val lock = Any()      // pembuatan lembar (pekerjaan latar)
     private val loadLock = Any()  // daftar dekode; dipakai thread gambar, jangan ditahan lama
 
-    private val index = ConcurrentHashMap<Long, Int>()
-    private var loaded = false
-    private var nextEntry = 0
-    private var dir: File? = null
+    /**
+     * Dua set lembar dengan isi sama tapi urutan beda: set tanggal (s<N>.webp, index.bin) dan set ukuran
+     * (z<N>.webp, indexz.bin). Di set ukuran, foto berukuran mirip ada di lembar yang sama, jadi grid yang
+     * diurutkan per ukuran hanya butuh sedikit lembar per layar (seperti urutan tanggal). Nomor lembar set
+     * ukuran dimulai dari [SIZE_SHEET_BASE], jadi nomor lembar dan slot unik di kedua set.
+     */
+    private class SetState(val prefix: String, val indexName: String, val sheetBase: Int) {
+        val index = ConcurrentHashMap<Long, Int>()
+        var nextEntry = 0
+        @Volatile var building: Bitmap? = null
+        @Volatile var buildSheet = -1 // nomor lembar global
+    }
 
-    @Volatile private var building: Bitmap? = null
-    @Volatile private var buildSheet = -1
+    const val SIZE_SHEET_BASE = 1 shl 16
+    private val dateSet = SetState("s", "index.bin", 0)
+    private val sizeSet = SetState("z", "indexz.bin", SIZE_SHEET_BASE)
+    private fun setFor(n: Int): SetState = if (n >= SIZE_SHEET_BASE) sizeSet else dateSet
+    private fun fileOf(n: Int): File? {
+        val d = dir ?: return null
+        val st = setFor(n)
+        return File(d, "${st.prefix}${n - st.sheetBase}.webp")
+    }
+
+    private var loaded = false
+    private var dir: File? = null
 
     // kunci = lembar * 4 + tingkat resolusi.
     // Dua cache terpisah: lembar besar (96px / 48px) dan lembar kasar 24px yang kecil. Lembar kasar selalu
@@ -94,7 +118,16 @@ object ThumbSheets {
     private val dstRect = Rect()
 
     /** Nomor entri untuk media ini; -2 = belum ada, -1 = gagal dibuat, >= 0 = valid. */
-    fun slotOf(m: Media): Int = index[m.tid] ?: -2
+    fun slotOf(m: Media): Int = dateSet.index[m.tid] ?: -2
+
+    /**
+     * Slot di set ukuran jika sudah dibuat; jika belum (set ukuran masih disiapkan) kembali ke slot set tanggal.
+     * Dipakai grid yang diurutkan per ukuran.
+     */
+    fun slotOfSized(m: Media): Int {
+        val z = sizeSet.index[m.tid]
+        return if (z != null && z >= 0) z + SIZE_SHEET_BASE * PER_SHEET else slotOf(m)
+    }
 
     /**
      * Tingkat resolusi lembar untuk tile sebesar [tilePx]: thumbnail terkecil yang ukurannya cukup.
@@ -130,11 +163,11 @@ object ThumbSheets {
 
     /** Minta lembar [n] pada tingkat [lod] didekode (tidak mengembalikan apa-apa). */
     fun ensure(n: Int, lod: Int) {
-        if (buildSheet == n) return
+        if (setFor(n).buildSheet == n) return
         val key = n * 4 + lod
         if (cacheFor(lod).get(key) != null) return
         wanted[key] = frame
-        val d = dir ?: return
+        val f = fileOf(n) ?: return
         val start = synchronized(loadLock) { key !in failed && loading.add(key) }
         if (!start) return
         scope.launch {
@@ -142,7 +175,6 @@ object ThumbSheets {
                 decodeGate.withPermit {
                     // sudah lewat layar saat giliran tiba (scroll cepat): lewati, minta lagi kalau muncul lagi
                     if (frame - (wanted[key] ?: frame) > 20) return@withPermit
-                    val f = File(d, "s$n.webp")
                     val bmp = if (f.exists()) {
                         BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply {
                             inPreferredConfig = Bitmap.Config.RGB_565
@@ -168,7 +200,8 @@ object ThumbSheets {
      * null hanya jika lembar belum pernah didekode.
      */
     fun sheet(n: Int, lod: Int): Bitmap? {
-        if (buildSheet == n) building?.let { return it }
+        val st = setFor(n)
+        if (st.buildSheet == n) st.building?.let { return it }
         cacheFor(lod).get(n * 4 + lod)?.let { return it }
         ensure(n, lod)
         for (o in 0..2) if (o != lod) cacheFor(o).get(n * 4 + o)?.let { return it }
@@ -178,68 +211,86 @@ object ThumbSheets {
     }
 
     /**
-     * Pastikan semua media di [list] punya thumbnail mini. Aman dipanggil berulang:
-     * yang sudah ada di index dilewati, pekerjaan lama dibatalkan lalu dilanjutkan.
+     * Pastikan semua media di [list] punya thumbnail mini di kedua set (tanggal dulu, lalu ukuran).
+     * Aman dipanggil berulang: yang sudah ada di index dilewati, pekerjaan lama dibatalkan lalu dilanjutkan.
      */
     fun sync(context: Context, list: List<Media>) {
         val app = context.applicationContext
         job?.cancel()
         job = scope.launch {
             ensureLoaded(app)
-            val todo = list.sortedByDescending { it.date }.filter { !index.containsKey(it.tid) }
+            val todo = list.sortedByDescending { it.date }.filter { !dateSet.index.containsKey(it.tid) }
             progressTotal = list.size
             progressDone = list.size - todo.size
-            if (todo.isEmpty()) return@launch
-            try {
-                for (batch in todo.chunked(16)) {
-                    ensureActive()
-                    val smalls = coroutineScope {
-                        batch.map { m -> async { buildGate.withPermit { loadSmall(app, m) } } }.awaitAll()
-                    }
-                    synchronized(lock) {
-                        for (i in batch.indices) {
-                            val b = smalls[i]
-                            if (b == null) index[batch[i].tid] = -1 else place(batch[i].tid, b)
-                        }
-                    }
-                    progressDone += batch.size
-                    indexVer++
+            build(app, dateSet, todo) { progressDone += it }
+            val todoZ = list.sortedByDescending { it.size }.filter { !sizeSet.index.containsKey(it.tid) }
+            sizeTotal = list.size
+            sizeDone = list.size - todoZ.size
+            build(app, sizeSet, todoZ) { sizeDone += it }
+        }
+    }
+
+    private suspend fun build(app: Context, st: SetState, todo: List<Media>, onDone: (Int) -> Unit) {
+        if (todo.isEmpty()) return
+        try {
+            for (batch in todo.chunked(16)) {
+                currentCoroutineContext().ensureActive()
+                val smalls = coroutineScope {
+                    batch.map { m -> async { buildGate.withPermit { loadSmall(app, m) } } }.awaitAll()
                 }
-            } finally {
-                withContext(NonCancellable) { synchronized(lock) { flush() } }
+                synchronized(lock) {
+                    for (i in batch.indices) {
+                        val b = smalls[i]
+                        if (b == null) st.index[batch[i].tid] = -1 else place(st, batch[i].tid, b)
+                    }
+                }
+                onDone(batch.size)
                 indexVer++
             }
+        } finally {
+            withContext(NonCancellable) { synchronized(lock) { flush(st) } }
+            indexVer++
         }
     }
 
     // ---- internal ----
 
+    private fun loadIndex(d: File, st: SetState): Boolean {
+        val f = File(d, st.indexName)
+        if (!f.exists()) return true // belum ada = kosong, bukan rusak
+        return try {
+            var ok = false
+            DataInputStream(f.inputStream().buffered()).use { s ->
+                // versi 2 menyimpan ukuran thumbnail; versi/ukuran lain (cache lama) dibuang dan dibuat ulang
+                if (s.readInt() == 2 && s.readInt() == CELL) {
+                    st.nextEntry = s.readInt()
+                    val n = s.readInt()
+                    repeat(n) { st.index[s.readLong()] = s.readInt() }
+                    ok = true
+                }
+            }
+            ok
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun resetSet(st: SetState) {
+        st.index.clear()
+        st.nextEntry = 0
+    }
+
     private fun ensureLoaded(context: Context) {
         if (loaded) return
         val d = File(context.filesDir, "sheets").also { it.mkdirs() }
         dir = d
-        val f = File(d, "index.bin")
-        if (f.exists()) {
-            try {
-                var ok = false
-                DataInputStream(f.inputStream().buffered()).use { s ->
-                    // versi 2 menyimpan ukuran thumbnail; versi/ukuran lain (cache lama) dibuang dan dibuat ulang
-                    if (s.readInt() == 2 && s.readInt() == CELL) {
-                        nextEntry = s.readInt()
-                        val n = s.readInt()
-                        repeat(n) { index[s.readLong()] = s.readInt() }
-                        ok = true
-                    }
-                }
-                if (!ok) {
-                    index.clear()
-                    nextEntry = 0
-                    d.listFiles()?.forEach { it.delete() }
-                }
-            } catch (e: Exception) {
-                index.clear()
-                nextEntry = 0
-            }
+        if (!loadIndex(d, dateSet)) {
+            resetSet(dateSet)
+            resetSet(sizeSet)
+            d.listFiles()?.forEach { it.delete() }
+        } else if (!loadIndex(d, sizeSet)) {
+            resetSet(sizeSet)
+            d.listFiles()?.filter { it.name.startsWith("z") || it.name == sizeSet.indexName }?.forEach { it.delete() }
         }
         loaded = true
         indexVer++
@@ -258,11 +309,11 @@ object ThumbSheets {
     }
 
     /** Taruh thumbnail di slot berikutnya (center-crop persegi). Dipanggil dalam lock. */
-    private fun place(tid: Long, thumb: Bitmap) {
-        val e = nextEntry
-        val sheet = e / PER_SHEET
-        if (building == null || buildSheet != sheet) startSheet(sheet, e % PER_SHEET)
-        val b = building ?: return
+    private fun place(st: SetState, tid: Long, thumb: Bitmap) {
+        val e = st.nextEntry
+        val sheet = st.sheetBase + e / PER_SHEET
+        if (st.building == null || st.buildSheet != sheet) startSheet(st, sheet, e % PER_SHEET)
+        val b = st.building ?: return
         val pos = e % PER_SHEET
         val side = minOf(thumb.width, thumb.height)
         srcRect.set((thumb.width - side) / 2, (thumb.height - side) / 2, (thumb.width + side) / 2, (thumb.height + side) / 2)
@@ -270,17 +321,16 @@ object ThumbSheets {
         val y = (pos / PER_ROW) * CELL
         dstRect.set(x, y, x + CELL, y + CELL)
         Canvas(b).drawBitmap(thumb, srcRect, dstRect, paint)
-        index[tid] = e
-        nextEntry = e + 1
-        if (pos == PER_SHEET - 1) flush()
+        st.index[tid] = e
+        st.nextEntry = e + 1
+        if (pos == PER_SHEET - 1) flush(st)
     }
 
-    private fun startSheet(sheet: Int, firstFree: Int) {
-        val d = dir ?: return
+    private fun startSheet(st: SetState, sheet: Int, firstFree: Int) {
         var bmp: Bitmap? = null
-        val f = File(d, "s$sheet.webp")
+        val f = fileOf(sheet)
         // lembar yang belum penuh dilanjutkan dari file-nya
-        if (firstFree > 0 && f.exists()) {
+        if (firstFree > 0 && f != null && f.exists()) {
             bmp = try {
                 BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply {
                     inMutable = true
@@ -288,8 +338,8 @@ object ThumbSheets {
                 })
             } catch (e: Exception) { null }
         }
-        building = bmp ?: Bitmap.createBitmap(SHEET_PX, SHEET_PX, Bitmap.Config.ARGB_8888)
-        buildSheet = sheet
+        st.building = bmp ?: Bitmap.createBitmap(SHEET_PX, SHEET_PX, Bitmap.Config.ARGB_8888)
+        st.buildSheet = sheet
         dropSheet(sheet)
     }
 
@@ -299,28 +349,29 @@ object ThumbSheets {
     }
 
     /** Tulis lembar yang sedang dibuat dan index ke penyimpanan. Dipanggil dalam lock. */
-    private fun flush() {
+    private fun flush(st: SetState) {
         val d = dir ?: return
-        val b = building
-        if (b != null && buildSheet >= 0) {
+        val b = st.building
+        val f = if (b != null && st.buildSheet >= 0) fileOf(st.buildSheet) else null
+        if (b != null && f != null) {
             try {
-                val tmp = File(d, "s$buildSheet.tmp")
+                val tmp = File(d, "${st.prefix}${st.buildSheet - st.sheetBase}.tmp")
                 tmp.outputStream().use { b.compress(Bitmap.CompressFormat.WEBP_LOSSY, 72, it) }
-                tmp.renameTo(File(d, "s$buildSheet.webp"))
+                tmp.renameTo(f)
             } catch (e: Exception) { /* abaikan: entri dibuat ulang di sesi berikutnya */ }
-            dropSheet(buildSheet)
+            dropSheet(st.buildSheet)
         }
         try {
-            val tmp = File(d, "index.tmp")
+            val tmp = File(d, st.indexName + ".tmp")
             DataOutputStream(tmp.outputStream().buffered()).use { s ->
                 s.writeInt(2)
                 s.writeInt(CELL)
-                s.writeInt(nextEntry)
-                val snapshot = index.entries.toList()
+                s.writeInt(st.nextEntry)
+                val snapshot = st.index.entries.toList()
                 s.writeInt(snapshot.size)
                 for ((k, v) in snapshot) { s.writeLong(k); s.writeInt(v) }
             }
-            tmp.renameTo(File(d, "index.bin"))
+            tmp.renameTo(File(d, st.indexName))
         } catch (e: Exception) { /* abaikan */ }
     }
 }

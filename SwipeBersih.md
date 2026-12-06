@@ -88,3 +88,7 @@ Kirim juga file ini bersama ZIP kode terbaru.
 - [ ] Cek: ikon urutan muncul di Foto, Video, Favorit, isi Album; titik tiga tetap bisa dibuka
 - [ ] Cek: geser bawah di mode swipe, foto tidak menimpa tombol
 - [ ] Cek: rasa cubit grid (awal 4 kolom ke 1-2 dan ke 20-60)
+- Update 14 (belum di-build/dites): urut ukuran di grid rapat masih berat (update 13 hanya menurunkan resolusi). Sekarang ada dua set lembar thumbnail: set tanggal (s<N>.webp, index.bin) dan set ukuran (z<N>.webp, indexz.bin; nomor lembar mulai SIZE_SHEET_BASE = 65536). ThumbSheets.sync membuat set tanggal dulu, lalu set ukuran (loadSmall lagi dari sistem, urut ukuran terbesar ke terkecil), keduanya via build(SetState). Grid yang diurutkan per ukuran (MediaGrid showSize = true -> CoarseGrid sizeOrder) memakai slotOfSized: slot set ukuran jika ada, jika belum kembali ke set tanggal. Terkecil-ke-terbesar memakai set yang sama (urutan dibalik). Media baru ditambahkan di akhir tiap set. Cache lama (index.bin) tetap dipakai; indexz.bin yang hilang/rusak hanya membuat ulang set ukuran. Teks kemajuan "Menyiapkan urutan ukuran a/b" tampil di grid urut ukuran selama set ukuran dibuat. Tambahan penyimpanan kira-kira sebesar set tanggal.
+- [ ] Cek: pertama kali, set ukuran selesai dibuat (progress), lalu urut ukuran di 5, 11, 18, 40 kolom ringan dan tajam seperti urut tanggal
+- [ ] Cek: ukuran penyimpanan app (cache lembar kira-kira dua kali)
+- [ ] Cek: tambah foto baru lalu urut ukuran: foto baru muncul di urutan yang benar (grid), thumbnail-nya tidak kosong

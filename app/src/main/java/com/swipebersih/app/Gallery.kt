@@ -250,7 +250,8 @@ fun MediaGrid(
                 cells = cells, cols = cols, colsF = colsF, gridState = state, selection = selection,
                 widthPx = constraints.maxWidth.toFloat(), heightPx = constraints.maxHeight.toFloat(),
                 onMarquee = { marquee = it }, blink = { blink() },
-                days = days, onOpen = onOpen, markKey = markKey, onMarkDone = { markKey = null }
+                days = days, onOpen = onOpen, markKey = markKey, onMarkDone = { markKey = null },
+                sizeOrder = showSize
             )
         } else {
         // kembali dari grid rapat: lanjut dari sel paling atas terakhir

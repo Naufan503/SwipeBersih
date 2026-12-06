@@ -313,7 +313,8 @@ internal fun CoarseGrid(
     days: DayGroups,
     onOpen: (Media) -> Unit,
     markKey: String?,
-    onMarkDone: () -> Unit
+    onMarkDone: () -> Unit,
+    sizeOrder: Boolean = false
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -355,8 +356,11 @@ internal fun CoarseGrid(
     val selected = selection.keys
     val selectedNow by rememberUpdatedState(selected)
 
-    val slots = remember(cells, ThumbSheets.indexVer) {
-        IntArray(cells.size) { i -> (cells[i] as? TileCell)?.let { ThumbSheets.slotOf(it.m) } ?: -2 }
+    // Urutan ukuran memakai set lembar ukuran (foto berukuran mirip satu lembar), jika sudah dibuat
+    val slots = remember(cells, ThumbSheets.indexVer, sizeOrder) {
+        IntArray(cells.size) { i ->
+            (cells[i] as? TileCell)?.let { if (sizeOrder) ThumbSheets.slotOfSized(it.m) else ThumbSheets.slotOf(it.m) } ?: -2
+        }
     }
 
     val sheetCounter = remember { SheetCounter() }
@@ -866,9 +870,16 @@ internal fun CoarseGrid(
             onSeekStart = { scope.launch { scrollState.scroll { } } }
         )
 
-        if (ThumbSheets.progressDone < ThumbSheets.progressTotal) {
+        val prepText = when {
+            ThumbSheets.progressDone < ThumbSheets.progressTotal ->
+                "Menyiapkan pratinjau ${ThumbSheets.progressDone}/${ThumbSheets.progressTotal}"
+            sizeOrder && ThumbSheets.sizeDone < ThumbSheets.sizeTotal ->
+                "Menyiapkan urutan ukuran ${ThumbSheets.sizeDone}/${ThumbSheets.sizeTotal}"
+            else -> null
+        }
+        if (prepText != null) {
             Text(
-                "Menyiapkan pratinjau ${ThumbSheets.progressDone}/${ThumbSheets.progressTotal}",
+                prepText,
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
                     .background(Color(0xCC202020), RoundedCornerShape(14.dp))
                     .padding(horizontal = 12.dp, vertical = 5.dp),
