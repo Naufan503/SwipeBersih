@@ -41,6 +41,11 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.geometry.Size
+import android.widget.Toast
 import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withTimeoutOrNull
@@ -72,6 +77,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 enum class RepeatKind(val label: String) { ONE("Video"), FOLDER("Folder"), OFF("Off") }
+
+private val FavColor = Color(0xFFFFC107)
+private val AlphaBgNames = listOf("Papan catur", "Putih", "Hitam")
 
 private val Speeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f)
 
@@ -109,6 +117,8 @@ fun FullViewer(
     onClose: () -> Unit,
     onErase: (Media) -> Unit,
     onRestore: (String) -> Unit,
+    favs: Set<String>,
+    onFav: (Media) -> Unit,
     onCopy: (Media) -> Unit,
     onCut: (Media) -> Unit
 ) {
@@ -138,6 +148,7 @@ fun FullViewer(
     var goto by remember { mutableStateOf<String?>(null) }
     var alignCenter by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
+    var alphaBg by remember { mutableIntStateOf(store.alphaBg) }
     val undoStack = remember { mutableStateListOf<String>() }
     val rotations = remember { mutableStateMapOf<String, Int>() }
 
@@ -304,8 +315,8 @@ fun FullViewer(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
                 pageSpacing = 8.dp,
-                // potret: video hanya bisa digeser saat UI tampil; landscape: selalu (hanya antar video)
-                userScrollEnabled = !zoomed && (if (orient == 0) (uiVisible || !isVideo) else true),
+                // video hanya bisa digeser saat UI tampil (potret dan landscape sama)
+                userScrollEnabled = !zoomed && (uiVisible || !isVideo),
                 key = { visible.getOrNull(it)?.key ?: it }
             ) { page ->
                 val m = visible.getOrNull(page)
@@ -315,6 +326,7 @@ fun FullViewer(
                         active = pagerState.settledPage == page,
                         player = player,
                         alignCenter = alignCenter,
+                        alphaBg = alphaBg,
                         savedRot = rotations[m.key] ?: store.rotation(m.key),
                         onRotated = { deg -> rotations[m.key] = deg; store.setRotation(m.key, deg) },
                         onTap = { uiVisible = !uiVisible; touch++ },
@@ -349,6 +361,19 @@ fun FullViewer(
                         if (current != null) {
                             Text(dateTimeText(current.date), color = Color.White.copy(alpha = 0.7f),
                                 style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                    if (current?.mayHaveAlpha == true) {
+                        IconButton(onClick = {
+                            alphaBg = (alphaBg + 1) % 3
+                            store.alphaBg = alphaBg
+                            Toast.makeText(context, "Latar: " + AlphaBgNames[alphaBg], Toast.LENGTH_SHORT).show()
+                            touch++
+                        }) {
+                            Icon(
+                                when (alphaBg) { 0 -> Icons.Default.GridOn; 1 -> Icons.Default.LightMode; else -> Icons.Default.DarkMode },
+                                "Latar transparan", tint = Color.White
+                            )
                         }
                     }
                 }
@@ -393,6 +418,11 @@ fun FullViewer(
                     Column(sideMod, horizontalAlignment = Alignment.CenterHorizontally) {
                         ActionIcon(Icons.Default.Delete, "Erase", tint = EraseColor, enabled = current != null, compact = true) { erase() }
                         ActionIcon(Icons.Default.Undo, "Undo", enabled = undoStack.isNotEmpty(), compact = true) { undo() }
+                        val isFav = current?.key in favs
+                        ActionIcon(
+                            if (isFav) Icons.Default.Star else Icons.Default.StarBorder, "Favorit",
+                            tint = if (isFav) FavColor else Color.White, enabled = current != null, compact = true
+                        ) { current?.let { onFav(it) }; touch++ }
                         OptButton(true, if (alignCenter) Icons.Default.CenterFocusStrong else Icons.Default.CenterFocusWeak,
                             "Tengah", "Zoom tetap di tengah", tint = if (alignCenter) Color(0xFF64B5F6) else Color.White) { alignCenter = !alignCenter; touch++ }
                         OptButton(true, Icons.Default.ScreenRotation, "Potret", "Putar layar") { orient = nextOrient(orient); uiVisible = true; touch++ }
@@ -436,6 +466,8 @@ fun FullViewer(
                             onShare = { current?.let { shareMedia(context, it) } },
                             onCopy = { current?.let { onCopy(it) } },
                             onCut = { current?.let { onCut(it) } },
+                            isFav = current?.key in favs,
+                            onFav = { current?.let { onFav(it) } },
                             onUndo = { undo() },
                             onErase = { erase() }
                         )
@@ -464,6 +496,7 @@ private fun nextOrient(o: Int) = when (o) { 0 -> 90; 90 -> 270; else -> 0 }
 private fun MediaActions(
     vertical: Boolean, enabled: Boolean, canUndo: Boolean,
     onInfo: () -> Unit, onShare: () -> Unit, onCopy: () -> Unit, onCut: () -> Unit,
+    isFav: Boolean, onFav: () -> Unit,
     onUndo: () -> Unit, onErase: () -> Unit
 ) {
     val items: @Composable () -> Unit = {
@@ -471,6 +504,10 @@ private fun MediaActions(
         ActionIcon(Icons.Default.Share, "Bagikan", enabled = enabled, compact = vertical, onClick = onShare)
         ActionIcon(Icons.Default.ContentCopy, "Salin", enabled = enabled, compact = vertical, onClick = onCopy)
         ActionIcon(Icons.Default.ContentCut, "Potong", enabled = enabled, compact = vertical, onClick = onCut)
+        ActionIcon(
+            if (isFav) Icons.Default.Star else Icons.Default.StarBorder, "Favorit",
+            tint = if (isFav) FavColor else Color.White, enabled = enabled, compact = vertical, onClick = onFav
+        )
         ActionIcon(Icons.Default.Undo, "Undo", enabled = canUndo, compact = vertical, onClick = onUndo)
         ActionIcon(Icons.Default.Delete, "Erase", tint = EraseColor, enabled = enabled, compact = vertical, onClick = onErase)
     }
@@ -499,6 +536,7 @@ private fun MediaPage(
     active: Boolean,
     player: ExoPlayer,
     alignCenter: Boolean,
+    alphaBg: Int,
     savedRot: Int,
     onRotated: (Int) -> Unit,
     onTap: () -> Unit,
@@ -515,7 +553,7 @@ private fun MediaPage(
     val alignCb by rememberUpdatedState(alignCenter)
     val isZoomed = scale > 1.01f
 
-    // Double tap seek ala YouTube: 1 dtk per ketukan, tiap 5 ketukan langkahnya x2 (1,1,1,1,1,2,2,2,2,2,4,...)
+    // Double tap seek ala YouTube: 1 dtk per ketukan, tiap 2 ketukan langkahnya x2 (1,1,2,2,4,4,8,8,...)
     var seekSide by remember { mutableIntStateOf(0) }
     var seekCount by remember { mutableIntStateOf(0) }
     var seekTotal by remember { mutableIntStateOf(0) }
@@ -529,7 +567,7 @@ private fun MediaPage(
     val doSeek: (Int) -> Unit = { dir ->
         if (dir != seekSide) { seekSide = dir; seekCount = 0; seekTotal = 0 }
         seekCount++
-        val step = minOf(1 shl ((seekCount - 1) / 5), 64)
+        val step = minOf(1 shl ((seekCount - 1) / 2), 64)
         seekTotal += step
         val d = player.duration
         val target = player.currentPosition + dir * step * 1000L
@@ -694,6 +732,7 @@ private fun MediaPage(
 
     Box(Modifier.fillMaxSize().then(gesture), Alignment.Center) {
         Box(Modifier.fillMaxSize().then(layer), Alignment.Center) {
+            if (m.mayHaveAlpha && m.ratio > 0f) AlphaBackdrop(alphaBg, Modifier.aspectRatio(m.ratio))
             AsyncImage(m.uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             if (m.isVideo && active) VideoSurface(player, m.ratio)
         }
@@ -714,6 +753,35 @@ private fun MediaPage(
                 Text("${if (seekSide < 0) "-" else "+"}${seekTotal} dtk", color = Color.White,
                     style = MaterialTheme.typography.titleMedium)
             }
+            }
+        }
+    }
+}
+
+/** Latar di belakang foto transparan: 0 = papan catur (kotak terang dan gelap), 1 = putih, 2 = hitam. */
+@Composable
+private fun AlphaBackdrop(mode: Int, modifier: Modifier) {
+    Canvas(modifier) {
+        when (mode) {
+            1 -> drawRect(Color.White)
+            2 -> drawRect(Color.Black)
+            else -> {
+                val cell = 10.dp.toPx()
+                drawRect(Color(0xFF9E9E9E))
+                var y = 0
+                while (y * cell < size.height) {
+                    var x = 0
+                    while (x * cell < size.width) {
+                        if ((x + y) % 2 == 0) {
+                            drawRect(
+                                Color(0xFFE6E6E6), Offset(x * cell, y * cell),
+                                Size(minOf(cell, size.width - x * cell), minOf(cell, size.height - y * cell))
+                            )
+                        }
+                        x++
+                    }
+                    y++
+                }
             }
         }
     }
@@ -769,6 +837,7 @@ private fun SpeedButton(vertical: Boolean, speed: Float, onSpeed: (Float) -> Uni
 }
 
 /** Slider paling bawah: tombol play/pause di kiri, slider panjang, waktu di kanan. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SeekBar(player: ExoPlayer, large: Boolean, onToggle: () -> Unit, onTouch: () -> Unit) {
     var position by remember { mutableLongStateOf(0L) }
@@ -784,19 +853,37 @@ private fun SeekBar(player: ExoPlayer, large: Boolean, onToggle: () -> Unit, onT
             delay(200)
         }
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onToggle, modifier = if (large) Modifier.size(72.dp) else Modifier) {
-            Icon(
-                if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", tint = Color.White,
-                modifier = if (large) Modifier.size(48.dp) else Modifier
-            )
+    val slideSrc = remember { MutableInteractionSource() }
+    Row(
+        Modifier.fillMaxWidth().padding(start = if (large) 0.dp else 4.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (large) {
+            // lebar 40dp = sama dengan kolom tombol kiri, supaya ikon play/pause sejajar dengan tombol di atasnya
+            Box(Modifier.width(40.dp).height(72.dp), Alignment.Center) {
+                IconButton(onClick = onToggle, modifier = Modifier.requiredSize(72.dp)) {
+                    Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause",
+                        tint = Color.White, modifier = Modifier.size(48.dp))
+                }
+            }
+        } else {
+            IconButton(onClick = onToggle) {
+                Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", tint = Color.White)
+            }
         }
         Slider(
             value = (drag ?: position.toFloat()).coerceAtMost(duration.coerceAtLeast(1L).toFloat()),
             onValueChange = { drag = it; player.seekTo(it.toLong()); onTouch() },
             onValueChangeFinished = { drag?.let { position = it.toLong() }; drag = null },
             valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
-            modifier = Modifier.weight(1f)
+            interactionSource = slideSrc,
+            thumb = {
+                SliderDefaults.Thumb(
+                    interactionSource = slideSrc,
+                    thumbSize = if (large) DpSize(10.dp, 10.dp) else DpSize(20.dp, 20.dp)
+                )
+            },
+            modifier = Modifier.weight(1f).then(if (large) Modifier.height(28.dp) else Modifier)
         )
         Text(" ${durationText(position)}/${durationText(duration)} ", color = Color.White,
             style = MaterialTheme.typography.labelSmall)

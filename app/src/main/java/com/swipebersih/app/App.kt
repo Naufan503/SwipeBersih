@@ -235,6 +235,7 @@ fun App() {
             onClose = { viewer = null },
             onErase = { m -> update(erased + m.key, kept - m.key) },
             onRestore = { k -> update(erased - k, kept) },
+            favs = favs, onFav = { m -> toggleFav(listOf(m)) },
             onCopy = { m -> clipboard = Clip(listOf(m), false); toast("Disalin. Buka Album tujuan, ketuk ikon tempel") },
             onCut = { m -> clipboard = Clip(listOf(m), true); toast("Dipotong. Buka Album tujuan, ketuk ikon tempel") }
         )

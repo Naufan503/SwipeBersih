@@ -12,7 +12,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.platform.LocalContext
 import android.widget.Toast
 import androidx.compose.foundation.gestures.scrollBy
@@ -60,11 +61,11 @@ import kotlin.math.roundToInt
 /** Batas zoom-out grid (jumlah kolom). Naikkan jika ingin lebih rapat. */
 const val MaxCols = 40
 
-/** Sampai sebanyak ini kolom, ketuk media = buka. Di atasnya ketukan dipakai untuk zoom bertahap. */
-const val OpenCols = 8
-
-/** Langkah double tap: makin sedikit kolom, makin kecil lompatannya (40, 35, 30, 26, 23, 20, 17, 15 ... 8). */
-private fun nextCols(c: Int): Int = (c - maxOf(1, (c * 0.13f).roundToInt())).coerceAtLeast(OpenCols)
+/**
+ * Sampai sebanyak ini kolom, ketuk media = buka. Di atasnya (grid rapat) tile tidak bisa dibuka:
+ * hanya digambar ringan. Cubit dulu sampai OpenCols kolom atau kurang.
+ */
+const val OpenCols = 12
 
 private sealed interface Cell
 private data class HeaderCell(val label: String, val id: String) : Cell
@@ -133,6 +134,16 @@ fun MediaGrid(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val coarse = cols > OpenCols
+    // Kedipan border tepi grid: tanda "belum bisa dibuka" (ketuk saat rapat) atau "sudah bisa dibuka" (tiba di OpenCols)
+    val flash = remember { Animatable(0f) }
+    fun blink() {
+        scope.launch { repeat(3) { flash.animateTo(1f, tween(120)); flash.animateTo(0f, tween(200)) } }
+    }
+    var prevCols by remember { mutableIntStateOf(cols) }
+    LaunchedEffect(cols) {
+        if (prevCols > OpenCols && cols <= OpenCols) blink()
+        prevCols = cols
+    }
     val selecting = selection.active
     val selected = selection.keys
     val selectedNow by rememberUpdatedState(selected)
@@ -146,7 +157,7 @@ fun MediaGrid(
             state = state,
             horizontalArrangement = Arrangement.spacedBy(gap),
             verticalArrangement = Arrangement.spacedBy(gap),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().background(Color.Black)
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -265,9 +276,6 @@ fun MediaGrid(
                 }
                 .pointerInput(coarse) {
                     if (!coarse) return@pointerInput
-                    var lastTapAt = 0L
-                    var burst = 0
-                    var hintJob: Job? = null
                     var lastHintAt = 0L
 
                     fun keyAt(p: Offset): String? {
@@ -279,30 +287,6 @@ fun MediaGrid(
                             if (p.x >= l && p.x < l + info.size.width && p.y >= t && p.y < t + info.size.height) return k
                         }
                         return null
-                    }
-
-                    // Kurangi kolom, lalu atur scroll supaya bagian yang tadi di bawah jari tetap di bawah jari
-                    fun zoomTo(newCols: Int, at: Offset) {
-                        val oldCols = colsF.floatValue.roundToInt()
-                        if (newCols >= oldCols) return
-                        var best: LazyGridItemInfo? = null
-                        var bestD = Float.MAX_VALUE
-                        for (info in state.layoutInfo.visibleItemsInfo) {
-                            val l = info.offset.x.toFloat()
-                            val t = info.offset.y.toFloat()
-                            val dx = maxOf(l - at.x, 0f, at.x - (l + info.size.width))
-                            val dy = maxOf(t - at.y, 0f, at.y - (t + info.size.height))
-                            val d = dx * dx + dy * dy
-                            if (d < bestD) { bestD = d; best = info }
-                        }
-                        colsF.floatValue = newCols.toFloat()
-                        val a = best ?: return
-                        val fy = ((at.y - a.offset.y) / a.size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        val isTile = (a.key as? String)?.startsWith("content:") == true
-                        val gapPx = (if (newCols > 12) 1.dp else 2.dp).toPx()
-                        val newH = if (isTile) (size.width - gapPx * (newCols - 1)) / newCols else a.size.height.toFloat()
-                        val top = at.y - fy * newH
-                        state.requestScrollToItem(a.index, (-top).roundToInt())
                     }
 
                     detectTapGestures(
@@ -318,29 +302,15 @@ fun MediaGrid(
                             if (selection.active) {
                                 keyAt(p)?.let { selection.toggle(it) }
                             } else {
+                                blink()
                                 val now = System.currentTimeMillis()
-                                // ketukan beruntun (jeda < 350 ms) dihitung satu rangkaian
-                                if (now - lastTapAt > 350L) burst = 0
-                                lastTapAt = now
-                                burst++
-                                hintJob?.cancel()
-                                if (burst == 2) {
-                                    zoomTo(nextCols(colsF.floatValue.roundToInt()), p)
-                                } else if (burst == 4) {
-                                    zoomTo(OpenCols, p)
-                                } else if (burst == 1) {
-                                    // ketukan tunggal: beri petunjuk (dibatasi supaya tidak menumpuk)
-                                    hintJob = scope.launch {
-                                        delay(400)
-                                        if (System.currentTimeMillis() - lastHintAt > 3000L) {
-                                            lastHintAt = System.currentTimeMillis()
-                                            Toast.makeText(
-                                                context,
-                                                "Ketuk dua kali untuk memperbesar. Ketuk 4x cepat = langsung $OpenCols kolom. Media bisa dibuka di $OpenCols kolom atau kurang.",
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                        }
-                                    }
+                                if (now - lastHintAt > 2500L) {
+                                    lastHintAt = now
+                                    Toast.makeText(
+                                        context,
+                                        "Cubit dua jari sampai $OpenCols kolom atau kurang untuk membuka media",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             }
                         }
@@ -367,9 +337,9 @@ fun MediaGrid(
                     } else {
                         Modifier.aspectRatio(1f)
                     }
-                    Box(
-                        // di atas OpenCols kolom: tidak ada penangkap ketukan per tile, diganti satu untuk seluruh grid
-                        if (coarse) frame else frame.combinedClickable(
+                    // Grid rapat: satu node per tile, digambar langsung (tanpa Box/Image/clickable per tile)
+                    if (coarse) ThumbLite(m, tilePx, frame, selected = sel, loadDelayMs = 140L) else Box(
+                        frame.combinedClickable(
                             onClick = { if (selection.active) selection.toggle(m.key) else onOpen(m) },
                             onLongClick = {
                                 if (!selection.active) {
@@ -383,7 +353,7 @@ fun MediaGrid(
                             val hPx = (tilePx / (if (m.ratio > 0f) m.ratio else 1.5f)).roundToInt().coerceAtLeast(1)
                             Thumb(m, tilePx, Modifier.fillMaxSize(), heightPx = hPx)
                         } else {
-                            Thumb(m, tilePx, Modifier.fillMaxSize(), loadDelayMs = if (cols > 12) 140L else 50L)
+                            Thumb(m, tilePx, Modifier.fillMaxSize())
                         }
                         if (cols <= 10) {
                             if (m.isVideo) TileBadge(durationText(m.durationMs), Modifier.align(Alignment.BottomEnd))
@@ -412,6 +382,10 @@ fun MediaGrid(
             }
         }
         FastScroller(state, cells, scope)
+        Canvas(Modifier.fillMaxSize()) {
+            val a = flash.value
+            if (a > 0f) drawRect(Color(0xFF64B5F6).copy(alpha = a), style = Stroke(6.dp.toPx()))
+        }
         marquee?.let { r ->
             Canvas(Modifier.fillMaxSize()) {
                 drawRect(SelectBlue.copy(alpha = 0.22f), r.topLeft, Size(r.width, r.height))

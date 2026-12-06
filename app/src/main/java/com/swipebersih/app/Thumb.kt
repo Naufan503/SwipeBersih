@@ -7,6 +7,13 @@ import android.util.Size
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -111,4 +118,52 @@ fun Thumb(m: Media, px: Int, modifier: Modifier = Modifier, heightPx: Int = px, 
     Box(modifier.background(Color(0xFF202020))) {
         bmp?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
+}
+
+/**
+ * Versi ringan untuk grid rapat (banyak kolom): hanya satu node per tile dan bitmap digambar langsung
+ * (center-crop). Bitmap dibaca di fase gambar, jadi thumbnail yang selesai dimuat tidak merekomposisi tile.
+ */
+@Composable
+fun ThumbLite(m: Media, px: Int, modifier: Modifier, selected: Boolean = false, loadDelayMs: Long = 140L) {
+    val context = LocalContext.current
+    val bucket = ThumbCache.bucketFor(px)
+    val bmpState = produceState<ImageBitmap?>(
+        (ThumbCache.exact(m.key, bucket) ?: ThumbCache.near(m.key, bucket))?.asImageBitmap(), m.key, bucket
+    ) {
+        val hit = ThumbCache.exact(m.key, bucket)
+        if (hit != null) {
+            value = hit.asImageBitmap()
+        } else {
+            delay(loadDelayMs)
+            val loaded = withContext(Dispatchers.IO) {
+                loadGate.withPermit {
+                    ensureActive()
+                    ThumbCache.load(context, m, bucket, bucket)
+                }
+            }
+            if (loaded != null) value = loaded.asImageBitmap()
+        }
+    }
+    Spacer(
+        modifier.drawBehind {
+            // tanpa latar per tile: celah dan tile kosong transparan, latar hitam hanya satu di belakang grid
+            val img = bmpState.value
+            if (img != null) {
+                val dw = size.width
+                val dh = size.height
+                val scale = max(dw / img.width, dh / img.height)
+                val sw = (dw / scale).roundToInt().coerceIn(1, img.width)
+                val sh = (dh / scale).roundToInt().coerceIn(1, img.height)
+                drawImage(
+                    img,
+                    srcOffset = IntOffset((img.width - sw) / 2, (img.height - sh) / 2),
+                    srcSize = IntSize(sw, sh),
+                    dstSize = IntSize(dw.roundToInt(), dh.roundToInt())
+                )
+            }
+            // terpilih: cukup lapisan terang tipis (bukan border)
+            if (selected) drawRect(Color.White.copy(alpha = 0.4f))
+        }
+    )
 }

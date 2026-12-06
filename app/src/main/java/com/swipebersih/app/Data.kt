@@ -29,7 +29,14 @@ data class Media(
     val key: String = uri.toString()
     /** lebar / tinggi setelah orientasi; 0 jika tidak diketahui */
     val ratio: Float get() = if (width > 0 && height > 0) width.toFloat() / height else 0f
+    /** Format foto yang bisa punya piksel transparan (PNG, WebP, GIF, AVIF) */
+    val mayHaveAlpha: Boolean get() = !isVideo && (
+        mime.lowercase() in AlphaMimes || name.substringAfterLast('.', "").lowercase() in AlphaExts
+    )
 }
+
+private val AlphaMimes = setOf("image/png", "image/webp", "image/gif", "image/avif")
+private val AlphaExts = setOf("png", "webp", "gif", "avif")
 
 enum class Group(val label: String) { ALL("Semua"), MONTH("Per bulan"), WEEK("Per minggu"), FOLDER("Per folder") }
 
@@ -176,6 +183,11 @@ class Store(context: Context) {
 
     fun favs(): Set<String> = prefs.getStringSet("fav", emptySet())!!.toSet()
     fun saveFavs(f: Set<String>) { prefs.edit().putStringSet("fav", f.toSet()).apply() }
+
+    /** Latar foto transparan di penampil: 0 = papan catur, 1 = putih, 2 = hitam */
+    var alphaBg: Int
+        get() = prefs.getInt("alphaBg", 0)
+        set(v) { prefs.edit().putInt("alphaBg", v).apply() }
 
     var favAlbumView: Boolean
         get() = prefs.getBoolean("favAlbumView", false)

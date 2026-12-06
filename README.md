@@ -96,9 +96,8 @@ Judul layar, isi penampil, dan tombol Swipe selalu mengikuti tampilan yang aktif
 | | |
 |---|---|
 | 🔍 **Cubit untuk zoom grid** | Dari 1 sampai 40 kolom. Di 1 kolom, foto tampil utuh sesuai rasio aslinya |
-| 👆👆 **Ketuk dua kali untuk zoom bertahap** | Di atas 8 kolom, ketuk dua kali memperkecil jumlah kolom selangkah demi selangkah (misalnya 40, 35, 30, 26, 23, 20 ...). Makin sedikit kolom, makin kecil lompatannya. Bagian yang kamu ketuk tetap berada di bawah jarimu. Ketuk 4x cepat langsung ke 8 kolom |
-| 💬 **Petunjuk otomatis** | Ketuk sekali di atas 8 kolom memunculkan pesan kecil di bawah layar yang menjelaskan cara double tap |
-| 🎯 **Buka media di 8 kolom atau kurang** | Di 9 kolom ke atas, tile tidak bisa dibuka dengan sekali ketuk (supaya ringan). Tahan tile atau pakai tombol Select untuk memilih. Saat mode Select aktif, satu ketukan = pilih |
+| 🎯 **Buka media di 12 kolom atau kurang** | Di 13 kolom ke atas tile hanya digambar (supaya ringan) dan tidak bisa dibuka. Tile di sana hanya gambar yang berjarak di atas satu latar hitam, tanpa border dan tanpa kotak kosong per tile (celahnya transparan). Ketuk tile di sana memunculkan kedipan border biru di tepi grid dan pesan kecil di bawah. Cubit sampai 12 kolom atau kurang, border berkedip lagi sebagai tanda tile sudah bisa dibuka |
+| ✋ **Select di grid rapat** | Tahan tile untuk mulai memilih. Saat mode Select aktif, satu ketukan = pilih |
 | 📅 **Pembatas hari** | Tiap hari diberi judul, misalnya "Minggu • 6 Des 2026" |
 | 🧷 **Posisi scroll diingat** | Buka foto di tengah galeri, lalu kembali: kamu tetap di tempat yang sama. Berlaku juga setelah keluar dari mode Swipe, dan untuk tiap tab dan tiap album |
 | 🎚️ **Slider cepat di kanan** | Seret untuk lompat jauh. Label tanggal muncul di sebelahnya, jadi mudah mencari foto bulan tertentu |
@@ -155,7 +154,8 @@ Bar sistem disembunyikan supaya layar benar-benar penuh, dan poni kamera dihorma
 | 🎯 **Tengah** | Zoom selalu berpusat di tengah layar, berguna untuk video |
 | 🙈 **Ketuk sekali** | Sembunyikan atau tampilkan kontrol |
 | 🗑️ **Erase dan Undo** | Tandai langsung dari penampil. Item bertanda disembunyikan dari urutan, dan Undo membawamu kembali ke item itu |
-| 📤 **Aksi cepat** | Info detail, bagikan, salin, potong, undo, erase |
+| 📤 **Aksi cepat** | Info detail, bagikan, salin, potong, favorit, undo, erase |
+| 🏁 **Latar foto transparan** | Untuk PNG, WebP, GIF, AVIF muncul tombol di bar atas. Ketuk untuk ganti latar: papan catur (kotak terang dan gelap), putih, atau hitam. Pilihan diingat |
 | ℹ️ **Info detail** | Nama, lokasi, tanggal, ukuran, resolusi, durasi dan fps (video), serta merek dan model perangkat (foto) |
 
 ### Video
@@ -164,11 +164,11 @@ Bar sistem disembunyikan supaya layar benar-benar penuh, dan poni kamera dihorma
 |---|---|
 | ▶️ **Autoplay** | Video langsung main begitu halamannya berhenti |
 | 🎚️ **Slider panjang** | Play/pause di kiri, waktu berjalan di kanan |
-| ⏩ **Ketuk dua kali ala YouTube** | Kiri mundur, kanan maju. Mulai 1 detik, naik dua kali lipat tiap 5 ketukan beruntun (1, 2, 4, 8 detik dan seterusnya). Ketukan dua kali di **tengah** layar dipakai untuk zoom |
+| ⏩ **Ketuk dua kali ala YouTube** | Kiri mundur, kanan maju. Mulai 1 detik, naik dua kali lipat tiap 2 ketukan beruntun (1, 1, 2, 2, 4, 4, 8, 8 detik dan seterusnya). Ketukan dua kali di **tengah** layar dipakai untuk zoom |
 | 🐢 **Kecepatan** | 0,25x sampai 3x. Nada suara tetap normal |
 | 🔁 **Ulang** | Satu video, seluruh folder (berputar ke video berikutnya), atau mati |
 | 🔇 **Mute** | Satu ketukan |
-| 📱 **Mode landscape** | HP tetap tegak, tampilan diputar. Tombol aksi pindah ke panel kiri dan kanan, tombol play/pause diperbesar, dan UI hilang sendiri setelah 3 detik tanpa sentuhan |
+| 📱 **Mode landscape** | HP tetap tegak, tampilan diputar. Tombol aksi pindah ke panel kiri dan kanan (termasuk Favorit), tombol play/pause diperbesar dan sejajar dengan tombol di atasnya, slider dibuat ramping, dan UI hilang sendiri setelah 3 detik tanpa sentuhan. Seperti potret, video hanya bisa digeser saat UI tampil |
 | ⏭️ **Next / Previous** | Next langsung ke video berikutnya. Previous: sekali ketuk kembali ke awal, dua kali ketuk ke video sebelumnya. Foto dilewati di landscape |
 | 🔋 **Hemat** | Pemutar dijeda otomatis saat aplikasi ke latar belakang |
 
