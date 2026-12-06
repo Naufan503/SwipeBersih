@@ -376,11 +376,14 @@ fun FullViewer(
                             onSingle = { player.seekTo(0); touch++ },
                             onDouble = { val i = videoIndex(-1); if (i >= 0) scope.launch { pagerState.animateScrollToPage(i) }; touch++ }
                         )
-                        DoubleTapIcon(
-                            Icons.Default.SkipNext, "Akhir / video berikutnya",
-                            onSingle = { val d = player.duration; if (d > 0) player.seekTo(d); touch++ },
-                            onDouble = { val i = videoIndex(1); if (i >= 0) scope.launch { pagerState.animateScrollToPage(i) }; touch++ }
-                        )
+                        ActionIcon(
+                            Icons.Default.SkipNext, "Video berikutnya",
+                            enabled = videoIndex(1) >= 0, compact = true
+                        ) {
+                            val i = videoIndex(1)
+                            if (i >= 0) scope.launch { pagerState.animateScrollToPage(i) }
+                            touch++
+                        }
                     }
                 }
                 AnimatedVisibility(
@@ -437,7 +440,7 @@ fun FullViewer(
                             onErase = { erase() }
                         )
                     }
-                    if (isVideo) SeekBar(player = player, onToggle = { togglePlay(); touch++ }, onTouch = { touch++ })
+                    if (isVideo) SeekBar(player = player, large = land, onToggle = { togglePlay(); touch++ }, onTouch = { touch++ })
                 }
             }
         }
@@ -767,7 +770,7 @@ private fun SpeedButton(vertical: Boolean, speed: Float, onSpeed: (Float) -> Uni
 
 /** Slider paling bawah: tombol play/pause di kiri, slider panjang, waktu di kanan. */
 @Composable
-private fun SeekBar(player: ExoPlayer, onToggle: () -> Unit, onTouch: () -> Unit) {
+private fun SeekBar(player: ExoPlayer, large: Boolean, onToggle: () -> Unit, onTouch: () -> Unit) {
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(true) }
@@ -782,8 +785,11 @@ private fun SeekBar(player: ExoPlayer, onToggle: () -> Unit, onTouch: () -> Unit
         }
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onToggle) {
-            Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", tint = Color.White)
+        IconButton(onClick = onToggle, modifier = if (large) Modifier.size(72.dp) else Modifier) {
+            Icon(
+                if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", tint = Color.White,
+                modifier = if (large) Modifier.size(48.dp) else Modifier
+            )
         }
         Slider(
             value = (drag ?: position.toFloat()).coerceAtMost(duration.coerceAtLeast(1L).toFloat()),

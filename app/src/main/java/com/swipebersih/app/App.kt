@@ -7,8 +7,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -25,11 +36,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class HomeTab(val label: String, val icon: ImageVector) {
-    VIDEO("Video", Icons.Default.Videocam),
-    PHOTO("Foto", Icons.Default.Photo),
+    MEDIA("Foto & Video", Icons.Default.Photo),
     FAV("Favorit", Icons.Default.Star),
     ALBUM("Album", Icons.Default.PhotoAlbum),
     ERASE("Erase", Icons.Default.Delete)
+}
+
+/** Isi tab media: semua (default), hanya foto, atau hanya video. */
+private enum class MediaFilter(val title: String, val swipeKind: Int) {
+    ALL("Foto & Video", 0), PHOTO("Foto", 1), VIDEO("Video", 2)
 }
 
 private data class ViewerReq(val list: List<Media>, val startKey: String)
@@ -49,7 +64,11 @@ fun App() {
     var favs by remember { mutableStateOf(store.favs()) }
     var albumSort by remember { mutableStateOf(runCatching { AlbumSort.valueOf(store.albumListSort) }.getOrDefault(AlbumSort.NEWEST)) }
     val albumColsF = remember { mutableFloatStateOf(2f) }
-    var tab by remember { mutableStateOf(HomeTab.PHOTO) }
+    var tab by remember { mutableStateOf(HomeTab.MEDIA) }
+    var filter by remember { mutableStateOf(MediaFilter.ALL) }
+    // Posisi scroll disimpan di sini supaya tidak hilang saat viewer / swipe dibuka lalu ditutup
+    val gridStates = remember { mutableMapOf<String, LazyGridState>() }
+    fun gridState(key: String): LazyGridState = gridStates.getOrPut(key) { LazyGridState(0, 0) }
     var album by remember { mutableStateOf<String?>(null) }
     var viewer by remember { mutableStateOf<ViewerReq?>(null) }
     var swipe by remember { mutableStateOf<SwipeReq?>(null) }
@@ -224,8 +243,9 @@ fun App() {
 
     // Item yang ditandai erase disembunyikan dari galeri (ada di tab Erase)
     val visible = remember(media, erased) { media.filter { it.key !in erased } }
-    val photos = remember(visible) { visible.filter { !it.isVideo }.sortedByDescending { it.date } }
-    val videos = remember(visible) { visible.filter { it.isVideo }.sortedByDescending { it.date } }
+    val sortedAll = remember(visible) { visible.sortedByDescending { it.date } }
+    val photos = remember(sortedAll) { sortedAll.filter { !it.isVideo } }
+    val videos = remember(sortedAll) { sortedAll.filter { it.isVideo } }
     val albums = remember(visible) {
         visible.groupBy { it.folder }
             .map { (name, list) -> AlbumInfo(name, list.maxByOrNull { it.date }!!, list.size, list.sumOf { it.size }) }
@@ -237,14 +257,22 @@ fun App() {
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
-                HomeTab.PHOTO -> MediaTab(
-                    "Foto", photos, colsF,
-                    onOpen = { m -> viewer = ViewerReq(photos, m.key) },
-                    onSwipe = { swipe = SwipeReq(1, null) },
-                    favs = favs, onFav = { l -> toggleFav(l) },
-                    onErase = { list -> eraseMany(list) },
-                    onClip = { list, cut -> clipMany(list, cut) }
-                )
+                HomeTab.MEDIA -> {
+                    val list = when (filter) {
+                        MediaFilter.ALL -> sortedAll
+                        MediaFilter.PHOTO -> photos
+                        MediaFilter.VIDEO -> videos
+                    }
+                    MediaTab(
+                        filter.title, list, colsF,
+                        onOpen = { m -> viewer = ViewerReq(list, m.key) },
+                        onSwipe = { swipe = SwipeReq(filter.swipeKind, null) },
+                        favs = favs, onFav = { l -> toggleFav(l) },
+                        onErase = { l -> eraseMany(l) },
+                        onClip = { l, cut -> clipMany(l, cut) },
+                        gridState = gridState("media:" + filter.name)
+                    )
+                }
                 HomeTab.FAV -> FavoriteScreen(
                     items = visible.filter { it.key in favs }.sortedByDescending { it.date },
                     favs = favs, store = store, colsF = colsF, albumColsF = albumColsF,
@@ -255,15 +283,9 @@ fun App() {
                     onClip = { list, cut -> clipMany(list, cut) },
                     onFav = { l -> toggleFav(l) },
                     onCopyAll = { u -> favCopyAll(u) },
-                    onCutAll = { favCutAll() }
-                )
-                HomeTab.VIDEO -> MediaTab(
-                    "Video", videos, colsF,
-                    onOpen = { m -> viewer = ViewerReq(videos, m.key) },
-                    onSwipe = { swipe = SwipeReq(2, null) },
-                    favs = favs, onFav = { l -> toggleFav(l) },
-                    onErase = { list -> eraseMany(list) },
-                    onClip = { list, cut -> clipMany(list, cut) }
+                    onCutAll = { favCutAll() },
+                    gridState = gridState("fav"),
+                    albumGridState = gridState("favAlbums")
                 )
                 HomeTab.ALBUM -> {
                     val name = album
@@ -274,7 +296,8 @@ fun App() {
                             onSort = { albumSort = it; store.albumListSort = it.name },
                             onOpen = { album = it },
                             onPaste = { paste(it) },
-                            onCancelClip = { clipboard = null }
+                            onCancelClip = { clipboard = null },
+                            gridState = gridState("albums")
                         )
                     } else if (inAlbum.isEmpty()) {
                         LaunchedEffect(Unit) { album = null }
@@ -287,7 +310,8 @@ fun App() {
                             favs = favs, onFav = { l -> toggleFav(l) },
                             onPaste = { paste(name) },
                             onErase = { list -> eraseMany(list) },
-                            onClip = { list, cut -> clipMany(list, cut) }
+                            onClip = { list, cut -> clipMany(list, cut) },
+                            gridState = gridState("album:" + name)
                         )
                     }
                 }
@@ -299,24 +323,116 @@ fun App() {
                 )
             }
         }
-        NavigationBar {
-            HomeTab.entries.forEach { t ->
-                NavigationBarItem(
-                    selected = tab == t,
-                    onClick = {
-                        if (t == HomeTab.ALBUM && tab == HomeTab.ALBUM) album = null
-                        tab = t
-                    },
-                    icon = {
-                        if (t == HomeTab.ERASE && erased.isNotEmpty()) {
-                            BadgedBox(badge = { Badge { Text("${erased.size}") } }) { Icon(t.icon, t.label) }
-                        } else {
-                            Icon(t.icon, t.label)
-                        }
-                    },
-                    label = { Text(t.label) }
-                )
+        HomeBar(
+            tab = tab, filter = filter, erasedCount = erased.size,
+            onVideo = {
+                // di tampilan video saja: ketuk lagi = kembali ke semua
+                filter = if (tab == HomeTab.MEDIA && filter == MediaFilter.VIDEO) MediaFilter.ALL else MediaFilter.VIDEO
+                tab = HomeTab.MEDIA
+            },
+            onPhoto = {
+                filter = if (tab == HomeTab.MEDIA && filter == MediaFilter.PHOTO) MediaFilter.ALL else MediaFilter.PHOTO
+                tab = HomeTab.MEDIA
+            },
+            onTab = { t ->
+                if (t == HomeTab.ALBUM && tab == HomeTab.ALBUM) album = null
+                tab = t
+            }
+        )
+    }
+}
+
+/**
+ * Bar bawah. Foto dan Video berbagi satu latar bulat saat tampilannya "semua";
+ * kalau salah satu dipilih, latar bulat hanya di tombol itu.
+ */
+@Composable
+private fun HomeBar(
+    tab: HomeTab,
+    filter: MediaFilter,
+    erasedCount: Int,
+    onVideo: () -> Unit,
+    onPhoto: () -> Unit,
+    onTab: (HomeTab) -> Unit
+) {
+    val onMedia = tab == HomeTab.MEDIA
+    val merged = onMedia && filter == MediaFilter.ALL
+    NavigationBar {
+        BarItem(
+            Icons.Default.Videocam, "Video", Modifier.weight(1f),
+            selected = onMedia && filter != MediaFilter.PHOTO, side = -1, merged = merged, onClick = onVideo
+        )
+        BarItem(
+            Icons.Default.Photo, "Foto", Modifier.weight(1f),
+            selected = onMedia && filter != MediaFilter.VIDEO, side = 1, merged = merged, onClick = onPhoto
+        )
+        BarItem(
+            Icons.Default.Star, "Favorit", Modifier.weight(1f),
+            selected = tab == HomeTab.FAV, onClick = { onTab(HomeTab.FAV) }
+        )
+        BarItem(
+            Icons.Default.PhotoAlbum, "Album", Modifier.weight(1f),
+            selected = tab == HomeTab.ALBUM, onClick = { onTab(HomeTab.ALBUM) }
+        )
+        BarItem(
+            Icons.Default.Delete, "Erase", Modifier.weight(1f),
+            selected = tab == HomeTab.ERASE, badge = erasedCount, onClick = { onTab(HomeTab.ERASE) }
+        )
+    }
+}
+
+/**
+ * Satu tombol bar bawah. [side] -1 / 1 = bagian kiri / kanan dari pasangan Video-Foto: saat [merged],
+ * latar bulatnya diperpanjang ke tombol sebelahnya sehingga tampak menyatu jadi satu.
+ */
+@Composable
+private fun BarItem(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier,
+    selected: Boolean,
+    side: Int = 0,
+    merged: Boolean = false,
+    badge: Int = 0,
+    onClick: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val pillColor = cs.secondaryContainer
+    val sel by animateFloatAsState(if (selected) 1f else 0f, label = "pillAlpha")
+    val grow by animateFloatAsState(if (merged) 1f else 0f, label = "pillGrow")
+    val iconTint = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant
+    val labelTint = if (selected) cs.onSurface else cs.onSurfaceVariant
+
+    Column(
+        modifier.defaultMinSize(minHeight = 80.dp).selectable(selected = selected, role = Role.Tab, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            Modifier.fillMaxWidth().height(32.dp).drawBehind {
+                if (sel > 0.01f) {
+                    val cx = size.width / 2f
+                    val half = 32.dp.toPx()
+                    val over = 16.dp.toPx()
+                    var l = cx - half
+                    var r = cx + half
+                    if (side < 0) r += (size.width + over - r) * grow
+                    if (side > 0) l += (-over - l) * grow
+                    drawRoundRect(
+                        pillColor.copy(alpha = sel), Offset(l, 0f), Size(r - l, size.height),
+                        CornerRadius(size.height / 2f)
+                    )
+                }
+            },
+            contentAlignment = Alignment.Center
+        ) {
+            if (badge > 0) {
+                BadgedBox(badge = { Badge { Text("$badge") } }) { Icon(icon, label, tint = iconTint) }
+            } else {
+                Icon(icon, label, tint = iconTint)
             }
         }
+        Spacer(Modifier.height(4.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = labelTint, maxLines = 1, overflow = TextOverflow.Clip)
     }
 }

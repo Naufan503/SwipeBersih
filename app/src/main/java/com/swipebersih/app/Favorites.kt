@@ -2,6 +2,8 @@ package com.swipebersih.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -33,7 +35,9 @@ fun FavoriteScreen(
     onClip: (List<Media>, Boolean) -> Unit,
     onFav: (List<Media>) -> Unit,
     onCopyAll: (Boolean) -> Unit,
-    onCutAll: () -> Unit
+    onCutAll: () -> Unit,
+    gridState: LazyGridState = rememberLazyGridState(),
+    albumGridState: LazyGridState = rememberLazyGridState()
 ) {
     var albumView by remember { mutableStateOf(store.favAlbumView) }
     var openAlbum by remember { mutableStateOf<String?>(null) }
@@ -41,7 +45,7 @@ fun FavoriteScreen(
     var confirm by remember { mutableStateOf<FavConfirm?>(null) }
     val selection = remember { SelectionState() }
     SelectionPrune(selection, items)
-    BackHandler(enabled = albumView && openAlbum != null && !selection.active) { openAlbum = null }
+    BackHandler(enabled = albumView && openAlbum != null && !selection.active) { openAlbum = null; gridState.requestScrollToItem(0) }
 
     val albums = remember(items) {
         items.groupBy { it.folder }
@@ -57,12 +61,12 @@ fun FavoriteScreen(
                 DropdownMenuItem(
                     text = { Text("Tampilan: pembatas") },
                     leadingIcon = { if (!albumView) Icon(Icons.Default.Check, null) else Spacer(Modifier.size(24.dp)) },
-                    onClick = { albumView = false; openAlbum = null; store.favAlbumView = false; menu = false }
+                    onClick = { albumView = false; openAlbum = null; gridState.requestScrollToItem(0); store.favAlbumView = false; menu = false }
                 )
                 DropdownMenuItem(
                     text = { Text("Tampilan: album") },
                     leadingIcon = { if (albumView) Icon(Icons.Default.Check, null) else Spacer(Modifier.size(24.dp)) },
-                    onClick = { albumView = true; openAlbum = null; store.favAlbumView = true; menu = false }
+                    onClick = { albumView = true; openAlbum = null; gridState.requestScrollToItem(0); store.favAlbumView = true; menu = false }
                 )
                 HorizontalDivider()
                 DropdownMenuItem(
@@ -88,14 +92,14 @@ fun FavoriteScreen(
         if (albumView && openAlbum == null) {
             AlbumList(
                 albums = albums, clipboard = null, colsF = albumColsF, sort = albumSort, onSort = onAlbumSort,
-                onOpen = { openAlbum = it }, onPaste = {}, onCancelClip = {},
-                title = "Favorit", barActions = menuContent
+                onOpen = { openAlbum = it; gridState.requestScrollToItem(0) }, onPaste = {}, onCancelClip = {},
+                title = "Favorit", barActions = menuContent, gridState = albumGridState
             )
         } else {
             ScreenBar(
                 if (selection.active) "${selection.keys.size} dipilih" else (openAlbum ?: "Favorit"),
                 "${shown.size} • ${sizeText(shown.sumOf { it.size })}",
-                onBack = if (albumView && openAlbum != null) ({ openAlbum = null }) else null
+                onBack = if (albumView && openAlbum != null) ({ openAlbum = null; gridState.requestScrollToItem(0) }) else null
             ) {
                 if (selection.active) SelectionActions(selection, shown, onErase, onClip, favs, onFav)
                 else SwipeButton(onSwipe)
@@ -111,7 +115,7 @@ fun FavoriteScreen(
                     shown, headers = true, showSize = false, colsF = colsF,
                     onOpen = { m -> onOpen(shown, m) }, selection = selection,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    favs = favs, headerFolder = !albumView
+                    favs = favs, headerFolder = !albumView, state = gridState
                 )
             }
         }

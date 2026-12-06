@@ -113,11 +113,11 @@ fun MediaGrid(
     selection: SelectionState,
     modifier: Modifier = Modifier,
     favs: Set<String> = emptySet(),
-    headerFolder: Boolean = false
+    headerFolder: Boolean = false,
+    state: LazyGridState = rememberLazyGridState()
 ) {
     val cells = remember(items, headers, headerFolder) { buildCells(items, headers, headerFolder) }
     val cols = colsF.floatValue.roundToInt().coerceIn(1, MaxCols)
-    val state = rememberLazyGridState()
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -373,7 +373,10 @@ private fun BoxScope.FastScroller(state: LazyGridState, cells: List<Cell>, scope
         if (showLabel && label.isNotEmpty()) {
             Text(
                 label,
-                Modifier.align(Alignment.TopEnd).offset(x = (-30).dp, y = y + thumbH / 2 - 14.dp)
+                Modifier.align(Alignment.TopEnd)
+                    // lebar slider hanya 26dp: tanpa unbounded, teks tanggal terpotong
+                    .wrapContentWidth(Alignment.End, unbounded = true)
+                    .offset(x = (-30).dp, y = y + thumbH / 2 - 14.dp)
                     .background(Color(0xFF303030), RoundedCornerShape(14.dp))
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 style = MaterialTheme.typography.labelLarge, color = Color.White, maxLines = 1
@@ -494,7 +497,8 @@ fun MediaTab(
     onErase: (List<Media>) -> Unit,
     onClip: (List<Media>, Boolean) -> Unit,
     favs: Set<String>,
-    onFav: (List<Media>) -> Unit
+    onFav: (List<Media>) -> Unit,
+    gridState: LazyGridState = rememberLazyGridState()
 ) {
     val selection = remember { SelectionState() }
     SelectionPrune(selection, items)
@@ -510,7 +514,7 @@ fun MediaTab(
             Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Tidak ada media") }
         } else {
             MediaGrid(items, headers = true, showSize = false, colsF = colsF, onOpen = onOpen, selection = selection,
-                modifier = Modifier.weight(1f).fillMaxWidth(), favs = favs)
+                modifier = Modifier.weight(1f).fillMaxWidth(), favs = favs, state = gridState)
         }
     }
 }
@@ -547,7 +551,8 @@ fun AlbumList(
     onPaste: (String) -> Unit,
     onCancelClip: () -> Unit,
     title: String = "Album",
-    barActions: @Composable RowScope.() -> Unit = {}
+    barActions: @Composable RowScope.() -> Unit = {},
+    gridState: LazyGridState = rememberLazyGridState()
 ) {
     val cols = colsF.floatValue.roundToInt().coerceIn(1, MaxAlbumCols)
     var menu by remember { mutableStateOf(false) }
@@ -591,6 +596,7 @@ fun AlbumList(
                     } while (event.changes.any { it.pressed })
                 }
             },
+            state = gridState,
             contentPadding = PaddingValues(8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -634,7 +640,8 @@ fun AlbumDetail(
     onErase: (List<Media>) -> Unit,
     onClip: (List<Media>, Boolean) -> Unit,
     favs: Set<String>,
-    onFav: (List<Media>) -> Unit
+    onFav: (List<Media>) -> Unit,
+    gridState: LazyGridState = rememberLazyGridState()
 ) {
     val selection = remember { SelectionState() }
     SelectionPrune(selection, items)
@@ -686,7 +693,8 @@ fun AlbumDetail(
             onOpen = { m -> onOpen(sorted, m) },
             selection = selection,
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            favs = favs
+            favs = favs,
+            state = gridState
         )
     }
 }
