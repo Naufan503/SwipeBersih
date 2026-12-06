@@ -285,11 +285,12 @@ private fun MarqueeText(text: String, style: androidx.compose.ui.text.TextStyle,
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val boxWidth = maxWidth
         Row(Modifier.horizontalScroll(scroll)) {
             Text(
                 text, style = style, maxLines = 1, softWrap = false,
                 textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
-                modifier = Modifier.widthIn(min = maxWidth)
+                modifier = Modifier.widthIn(min = boxWidth)
             )
         }
     }
