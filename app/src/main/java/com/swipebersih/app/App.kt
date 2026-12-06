@@ -9,7 +9,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -26,18 +28,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 val KeepColor = Color(0xFF2E9D57)
 val EraseColor = Color(0xFFD93A3A)
+
+private val ChipWidth = 100.dp
 
 private data class Step(val key: String, val wasErased: Boolean, val wasKept: Boolean)
 
@@ -175,9 +186,6 @@ fun App() {
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                IconButton(onClick = { right = !right; store.buttonsRight = right }, enabled = !zoomed) {
-                    Icon(Icons.Default.SwapHoriz, "Pindah posisi tombol")
-                }
                 val marked = media.filter { it.key in erased }
                 Column(Modifier.padding(end = 8.dp), horizontalAlignment = Alignment.End) {
                     Text("${marked.size} file", style = MaterialTheme.typography.labelMedium)
@@ -224,8 +232,17 @@ fun App() {
                         skip = !skip
                         store.skipMarked = skip
                     },
+                    modifier = Modifier.width(ChipWidth),
                     label = { Text("Skip") },
                     leadingIcon = { Icon(Icons.Default.SkipNext, null, Modifier.size(18.dp)) }
+                )
+                Spacer(Modifier.width(8.dp))
+                AssistChip(
+                    onClick = { right = !right; store.buttonsRight = right },
+                    enabled = !zoomed,
+                    modifier = Modifier.width(ChipWidth),
+                    label = { Text("Swap") },
+                    leadingIcon = { Icon(Icons.Default.SwapHoriz, null, Modifier.size(18.dp)) }
                 )
                 Spacer(Modifier.weight(1f))
                 val (status, color) = when (current.key) {
@@ -277,11 +294,51 @@ private fun InfoCard(m: Media?, modifier: Modifier, align: Alignment.Horizontal)
         if (m != null) {
             val style = MaterialTheme.typography.labelMedium
             Text("${dateText(m.date)} • ${sizeText(m.size)}", style = style, maxLines = 1)
-            HorizontalDivider(Modifier.padding(vertical = 3.dp))
-            // baris perangkat dibiarkan kosong jika tidak ada, supaya tinggi tidak berubah
-            Text(info.device.ifBlank { " " }, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            HorizontalDivider(Modifier.padding(vertical = 3.dp))
+            InfoDivider()
             Text(info.detail.ifBlank { " " }, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            InfoDivider()
+            // baris perangkat dibiarkan kosong jika tidak ada, supaya tinggi tidak berubah
+            MarqueeText(info.device.ifBlank { " " }, style, align == Alignment.End)
+        }
+    }
+}
+
+@Composable
+private fun InfoDivider() {
+    HorizontalDivider(Modifier.padding(vertical = 3.dp), thickness = 1.dp, color = Color(0xFF383838))
+}
+
+/**
+ * Teks satu baris. Jika tidak muat: diam sebentar, geser sampai ujung, diam, balik lagi.
+ * Bisa digeser dengan jari; animasi lanjut setelah jari dilepas.
+ */
+@Composable
+private fun MarqueeText(text: String, style: androidx.compose.ui.text.TextStyle, alignEnd: Boolean) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(text, scroll.maxValue) {
+        if (scroll.maxValue <= 0) return@LaunchedEffect
+        while (true) {
+            for (target in intArrayOf(scroll.maxValue, 0)) {
+                delay(1500)
+                snapshotFlow { scroll.isScrollInProgress }.first { !it }
+                try {
+                    val distance = kotlin.math.abs(scroll.value - target)
+                    scroll.animateScrollTo(target, tween(distance * 12 + 1, easing = LinearEasing))
+                } catch (e: CancellationException) {
+                    ensureActive() // dibatalkan karena jari menyentuh: lanjut setelah dilepas
+                    snapshotFlow { scroll.isScrollInProgress }.first { !it }
+                    delay(1500)
+                }
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        Row(Modifier.horizontalScroll(scroll)) {
+            Text(
+                text, style = style, maxLines = 1, softWrap = false,
+                textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
+                modifier = Modifier.widthIn(min = maxWidth)
+            )
         }
     }
 }
@@ -291,10 +348,10 @@ private fun RoundButton(icon: ImageVector, label: String, color: Color, enabled:
     FilledIconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.size(60.dp),
+        modifier = Modifier.size(68.dp),
         shape = CircleShape,
         colors = IconButtonDefaults.filledIconButtonColors(containerColor = color, contentColor = Color.White)
-    ) { Icon(icon, label, Modifier.size(30.dp)) }
+    ) { Icon(icon, label, Modifier.size(34.dp)) }
 }
 
 @Composable
