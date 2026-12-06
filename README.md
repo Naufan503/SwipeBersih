@@ -1,17 +1,57 @@
-# SwipeBersih (Android 11 ke atas)
+<div align="center">
 
-## Build dengan Android Studio
-1. Ekstrak ZIP, lalu Open folder SwipeBersih.
-2. Tunggu Gradle Sync (butuh internet).
-3. Build > Build APK(s). Hasil: app/build/outputs/apk/debug/app-debug.apk
+# 🧹 SwipeBersih
 
-## Build tanpa PC kuat (GitHub Actions)
-1. Buat repository, upload isi folder ini termasuk folder .github.
-2. Buka tab Actions > Build APK > Run workflow.
-3. Unduh artifact SwipeBersih-apk, ekstrak, pasang APK-nya.
+**Galeri penuh? Swipe aja.**
 
-## Cara pakai
-- Geser kiri = Erase, geser kanan = Keep.
-- Ikon panah dua arah memindah tombol ke kiri/kanan.
-- Cubit dua jari = zoom, kembali sendiri 3 detik setelah jari dilepas.
-- Tombol Erase di atas: restore atau hapus permanen.
+Aplikasi Android open source untuk memilah foto dan video dengan cepat,
+aman, dan nyaman dipakai satu tangan.
+
+![Platform](https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-blue)
+
+</div>
+
+---
+
+## ✨ Fitur
+
+| | |
+|---|---|
+| 👆 **Swipe cepat** | Kiri untuk Erase, kanan untuk Keep |
+| 🤚 **Satu tangan** | Tombol berdekatan, bisa dipindah kiri atau kanan |
+| ↩️ **Undo** | Salah geser? Batalkan |
+| 🗂️ **Grouping** | Per bulan, minggu, atau folder |
+| 📊 **Urutkan** | Berdasarkan tanggal atau ukuran |
+| 🖼️ **Preview utuh** | Foto tampil penuh tanpa terpotong |
+| 🎬 **Video** | Autoplay, slider, play/pause, mute |
+| 🔍 **Zoom** | Cubit dua jari, kembali otomatis setelah 3 detik |
+
+## 🛡️ Aman Dulu, Hapus Belakangan
+
+Menandai **Erase tidak langsung menghapus file**. Foto tetap di folder aslinya
+sampai kamu meninjaunya di panel Erase dan mengonfirmasi hapus permanen.
+
+> ⚠️ File yang sudah dihapus permanen tidak bisa dikembalikan.
+
+## 🚀 Cara Pakai
+
+1. Buka aplikasi dan izinkan akses foto/video
+2. Pilih kelompok dan urutan
+3. Swipe untuk memilah
+4. Buka panel **Erase**, cek ulang, lalu hapus permanen
+
+## 🔨 Build Sendiri
+
+Buka project di Android Studio, lalu pilih **Build > Build APK**.
+Atau jalankan workflow **Build APK** di tab Actions.
+
+## 🐛 Lapor Bug
+
+Buat [Issue](../../issues) dan sertakan tipe HP, versi Android,
+serta langkah sampai bug muncul.
+
+## 📄 Lisensi
+
+[MIT](LICENSE)
