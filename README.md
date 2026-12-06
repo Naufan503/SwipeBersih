@@ -96,6 +96,9 @@ Judul layar, isi penampil, dan tombol Swipe selalu mengikuti tampilan yang aktif
 | | |
 |---|---|
 | 🔍 **Cubit untuk zoom grid** | Dari 1 sampai 40 kolom. Di 1 kolom, foto tampil utuh sesuai rasio aslinya |
+| 👆👆 **Ketuk dua kali untuk zoom bertahap** | Di atas 8 kolom, ketuk dua kali memperkecil jumlah kolom selangkah demi selangkah (misalnya 40, 35, 30, 26, 23, 20 ...). Makin sedikit kolom, makin kecil lompatannya. Bagian yang kamu ketuk tetap berada di bawah jarimu. Ketuk 4x cepat langsung ke 8 kolom |
+| 💬 **Petunjuk otomatis** | Ketuk sekali di atas 8 kolom memunculkan pesan kecil di bawah layar yang menjelaskan cara double tap |
+| 🎯 **Buka media di 8 kolom atau kurang** | Di 9 kolom ke atas, tile tidak bisa dibuka dengan sekali ketuk (supaya ringan). Tahan tile atau pakai tombol Select untuk memilih. Saat mode Select aktif, satu ketukan = pilih |
 | 📅 **Pembatas hari** | Tiap hari diberi judul, misalnya "Minggu • 6 Des 2026" |
 | 🧷 **Posisi scroll diingat** | Buka foto di tengah galeri, lalu kembali: kamu tetap di tempat yang sama. Berlaku juga setelah keluar dari mode Swipe, dan untuk tiap tab dan tiap album |
 | 🎚️ **Slider cepat di kanan** | Seret untuk lompat jauh. Label tanggal muncul di sebelahnya, jadi mudah mencari foto bulan tertentu |

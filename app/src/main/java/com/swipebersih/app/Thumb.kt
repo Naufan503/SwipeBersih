@@ -39,7 +39,15 @@ object ThumbCache {
     }
     private val sizes = HashMap<String, MutableSet<Int>>()
 
-    fun bucketFor(px: Int): Int = (((px.coerceAtLeast(16)) + 7) / 8) * 8
+    // Ukuran dibulatkan ke beberapa tingkat tetap, bukan kelipatan 8. Saat cubit dari 20 ke 40 kolom
+    // ukuran kotak terus berubah, tapi tingkatnya sama, jadi bitmap di cache dipakai ulang dan tidak
+    // ada yang dimuat ulang.
+    private val steps = intArrayOf(64, 96, 128, 192, 256, 384, 512, 768, 1024)
+
+    fun bucketFor(px: Int): Int {
+        for (s in steps) if (px <= s) return s
+        return ((px + 7) / 8) * 8
+    }
 
     fun exact(key: String, bucket: Int): Bitmap? = cache.get("$key@$bucket")
 
@@ -72,9 +80,12 @@ object ThumbCache {
 
 private val loadGate = Semaphore(4)
 
-/** [px] = lebar kotak di layar (piksel). [heightPx] diisi jika kotak tidak persegi (mode 1 kolom). */
+/**
+ * [px] = lebar kotak di layar (piksel). [heightPx] diisi jika kotak tidak persegi (mode 1 kolom).
+ * [loadDelayMs] = jeda sebelum memuat; tile yang sudah lewat layar saat scroll cepat batal sebelum dimuat.
+ */
 @Composable
-fun Thumb(m: Media, px: Int, modifier: Modifier = Modifier, heightPx: Int = px) {
+fun Thumb(m: Media, px: Int, modifier: Modifier = Modifier, heightPx: Int = px, loadDelayMs: Long = 50) {
     val context = LocalContext.current
     val w = ThumbCache.bucketFor(px)
     val h = ThumbCache.bucketFor(heightPx)
@@ -87,7 +98,7 @@ fun Thumb(m: Media, px: Int, modifier: Modifier = Modifier, heightPx: Int = px) 
             value = hit.asImageBitmap()
         } else {
             // jeda singkat: saat cubit zoom ukuran berganti cepat, permintaan lama dibatalkan sebelum dimuat
-            delay(50)
+            delay(loadDelayMs)
             val loaded = withContext(Dispatchers.IO) {
                 loadGate.withPermit {
                     ensureActive()

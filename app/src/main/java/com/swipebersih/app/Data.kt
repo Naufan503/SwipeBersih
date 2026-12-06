@@ -25,7 +25,8 @@ data class Media(
     val width: Int = 0,
     val height: Int = 0
 ) {
-    val key: String get() = uri.toString()
+    // dihitung sekali; sebelumnya membuat String baru setiap dibaca (ribuan kali per scroll)
+    val key: String = uri.toString()
     /** lebar / tinggi setelah orientasi; 0 jika tidak diketahui */
     val ratio: Float get() = if (width > 0 && height > 0) width.toFloat() / height else 0f
 }
