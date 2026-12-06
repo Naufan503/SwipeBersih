@@ -18,7 +18,7 @@ data class OpResult(val ok: Boolean, val error: String? = null, val sourceKept: 
  */
 fun destRelPath(m: Media, folder: String, all: List<Media>): String? {
     val inFolder = all.filter { it.folder == folder && it.relPath.isNotBlank() }
-    if (inFolder.isEmpty()) return null
+    if (inFolder.isEmpty()) return (if (m.isVideo) "Movies" else "Pictures") + "/" + folder + "/"
     val base = (inFolder.firstOrNull { it.isVideo == m.isVideo } ?: inFolder.first()).relPath
     val parts = base.trim('/').split('/').filter { it.isNotEmpty() }
     val top = parts.firstOrNull() ?: return null

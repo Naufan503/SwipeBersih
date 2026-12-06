@@ -208,14 +208,32 @@ fun FullViewer(
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.pause() }
 
-    // Video: UI hilang sendiri 3 detik setelah interaksi terakhir selama video berjalan (atau di landscape)
-    LaunchedEffect(uiVisible, orient, touch, isPlaying, current?.key) {
-        if (uiVisible && current?.isVideo == true && (isPlaying || orient != 0)) {
+    // Landscape: UI hilang sendiri jika tidak ada interaksi
+    LaunchedEffect(uiVisible, orient, touch) {
+        if (uiVisible && orient != 0) {
             delay(3000)
             uiVisible = false
         }
     }
-    LaunchedEffect(current?.key) { orient = 0 }
+    // Landscape hanya untuk video: geser ke media berikutnya melompati foto
+    var lastVideoPage by remember { mutableIntStateOf(start) }
+    LaunchedEffect(pagerState.settledPage, visible.size) {
+        val p = pagerState.settledPage
+        if (visible.getOrNull(p)?.isVideo == true) {
+            lastVideoPage = p
+        } else if (orient != 0) {
+            val dir = if (p >= lastVideoPage) 1 else -1
+            var i = p
+            while (i in visible.indices && !visible[i].isVideo) i += dir
+            if (i in visible.indices) {
+                pagerState.scrollToPage(i)
+            } else if (visible.getOrNull(lastVideoPage)?.isVideo == true) {
+                pagerState.scrollToPage(lastVideoPage)
+            } else {
+                orient = 0
+            }
+        }
+    }
 
     // Setelah undo, kembali ke media yang dipulihkan
     LaunchedEffect(goto, visible) {
@@ -254,6 +272,15 @@ fun FullViewer(
         }
     }
 
+    fun videoIndex(dir: Int): Int {
+        var i = pagerState.currentPage + dir
+        while (i in visible.indices) {
+            if (visible[i].isVideo) return i
+            i += dir
+        }
+        return -1
+    }
+
     // Area aman (poni kamera, status bar, navigasi) walau bar sistem disembunyikan, dipetakan ke arah layout
     val density = LocalDensity.current
     val ins = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
@@ -277,8 +304,8 @@ fun FullViewer(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
                 pageSpacing = 8.dp,
-                // video: geser pindah media hanya saat UI tampil
-                userScrollEnabled = !zoomed && orient == 0 && (uiVisible || !isVideo),
+                // potret: video hanya bisa digeser saat UI tampil; landscape: selalu (hanya antar video)
+                userScrollEnabled = !zoomed && (if (orient == 0) (uiVisible || !isVideo) else true),
                 key = { visible.getOrNull(it)?.key ?: it }
             ) { page ->
                 val m = visible.getOrNull(page)
@@ -290,14 +317,7 @@ fun FullViewer(
                         alignCenter = alignCenter,
                         savedRot = rotations[m.key] ?: store.rotation(m.key),
                         onRotated = { deg -> rotations[m.key] = deg; store.setRotation(m.key, deg) },
-                        onTap = {
-                            if (m.isVideo) {
-                                if (!uiVisible) uiVisible = true else togglePlay()
-                            } else {
-                                uiVisible = !uiVisible
-                            }
-                            touch++
-                        },
+                        onTap = { uiVisible = !uiVisible; touch++ },
                         onZoomed = { zoomed = it }
                     )
                 }
@@ -310,9 +330,9 @@ fun FullViewer(
             ) {
                 Row(
                     Modifier.fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)))
+                        .background(Color.Black.copy(alpha = 0.5f))
                         .padding(
-                            start = pad.l + 4.dp, end = pad.r + (if (land) sideW else 4.dp),
+                            start = pad.l + 4.dp, end = pad.r + 4.dp,
                             top = pad.t, bottom = 4.dp
                         ),
                     verticalAlignment = Alignment.CenterVertically
@@ -334,40 +354,51 @@ fun FullViewer(
                 }
             }
 
-            // Landscape: semua opsi di kanan
+            // Landscape: kiri = info, share, copy, cut, awal/sebelumnya, akhir/berikutnya
+            //            kanan = erase, undo, center, rotate, speed, mute (+ repeat)
             if (land) {
+                val sideMod = Modifier
+                    .padding(top = 56.dp + pad.t, bottom = 56.dp + pad.b)
+                    .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    .verticalScroll(rememberScrollState())
                 AnimatedVisibility(
                     visible = uiVisible, enter = fadeIn(), exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.CenterEnd)
+                    modifier = Modifier.align(Alignment.CenterStart).padding(start = pad.l)
                 ) {
-                    Column(
-                        Modifier.fillMaxHeight().width(sideW + pad.r)
-                            .background(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
-                            .padding(end = pad.r, top = pad.t, bottom = pad.b)
-                            .verticalScroll(rememberScrollState()),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        if (isVideo) VideoOptions(
-                            vertical = true, player = player,
-                            muted = muted, onMute = { muted = !muted; touch++ },
-                            speed = speed, onSpeed = { speed = it; touch++ },
-                            repeat = repeat,
-                            onRepeat = { repeat = nextRepeat(repeat); touch++ },
-                            alignCenter = alignCenter, onAlign = { alignCenter = !alignCenter; touch++ },
-                            land = land,
-                            onOrient = { orient = nextOrient(orient); uiVisible = true; touch++ },
-                            onTouch = { touch++ }
+                    Column(sideMod, horizontalAlignment = Alignment.CenterHorizontally) {
+                        val en = current != null
+                        ActionIcon(Icons.Default.Info, "Info detail", enabled = en, compact = true) { infoMedia = current; touch++ }
+                        ActionIcon(Icons.Default.Share, "Bagikan", enabled = en, compact = true) { current?.let { shareMedia(context, it) } }
+                        ActionIcon(Icons.Default.ContentCopy, "Salin", enabled = en, compact = true) { current?.let { onCopy(it) } }
+                        ActionIcon(Icons.Default.ContentCut, "Potong", enabled = en, compact = true) { current?.let { onCut(it) } }
+                        DoubleTapIcon(
+                            Icons.Default.SkipPrevious, "Awal / video sebelumnya",
+                            onSingle = { player.seekTo(0); touch++ },
+                            onDouble = { val i = videoIndex(-1); if (i >= 0) scope.launch { pagerState.animateScrollToPage(i) }; touch++ }
                         )
-                        MediaActions(
-                            vertical = true, enabled = current != null, canUndo = undoStack.isNotEmpty(),
-                            onInfo = { infoMedia = current; touch++ },
-                            onShare = { current?.let { shareMedia(context, it) } },
-                            onCopy = { current?.let { onCopy(it) } },
-                            onCut = { current?.let { onCut(it) } },
-                            onUndo = { undo() },
-                            onErase = { erase() }
+                        DoubleTapIcon(
+                            Icons.Default.SkipNext, "Akhir / video berikutnya",
+                            onSingle = { val d = player.duration; if (d > 0) player.seekTo(d); touch++ },
+                            onDouble = { val i = videoIndex(1); if (i >= 0) scope.launch { pagerState.animateScrollToPage(i) }; touch++ }
                         )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = uiVisible, enter = fadeIn(), exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = pad.r)
+                ) {
+                    Column(sideMod, horizontalAlignment = Alignment.CenterHorizontally) {
+                        ActionIcon(Icons.Default.Delete, "Erase", tint = EraseColor, enabled = current != null, compact = true) { erase() }
+                        ActionIcon(Icons.Default.Undo, "Undo", enabled = undoStack.isNotEmpty(), compact = true) { undo() }
+                        OptButton(true, if (alignCenter) Icons.Default.CenterFocusStrong else Icons.Default.CenterFocusWeak,
+                            "Tengah", "Zoom tetap di tengah", tint = if (alignCenter) Color(0xFF64B5F6) else Color.White) { alignCenter = !alignCenter; touch++ }
+                        OptButton(true, Icons.Default.ScreenRotation, "Potret", "Putar layar") { orient = nextOrient(orient); uiVisible = true; touch++ }
+                        SpeedButton(true, speed, { speed = it; touch++ }) { touch++ }
+                        OptButton(true, if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                            if (muted) "Mute" else "Suara", "Mute") { muted = !muted; touch++ }
+                        OptButton(true, if (repeat == RepeatKind.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                            repeat.label, "Repeat: ${repeat.label}",
+                            tint = if (repeat == RepeatKind.OFF) Color.White.copy(alpha = 0.45f) else Color.White) { repeat = nextRepeat(repeat); touch++ }
                     }
                 }
             }
@@ -379,9 +410,9 @@ fun FullViewer(
             ) {
                 Column(
                     Modifier.fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
+                        .background(Color.Black.copy(alpha = 0.5f))
                         .padding(
-                            start = pad.l, end = pad.r + (if (land) sideW else 0.dp), bottom = pad.b
+                            start = pad.l, end = pad.r, bottom = pad.b
                         )
                 ) {
                     if (!land) {
@@ -502,6 +533,17 @@ private fun MediaPage(
         player.seekTo(if (d > 0) target.coerceIn(0L, d) else target.coerceAtLeast(0L))
         seekTick++
     }
+    val doZoom: (Offset, Offset) -> Unit = { p, c ->
+        if (scale > 1.01f) {
+            scale = 1f
+            offset = Offset.Zero
+        } else {
+            val focus = p - c
+            offset = if (alignCb) Offset.Zero else focus - focus * 2.5f
+            scale = 2.5f
+        }
+    }
+    val doZoomCb by rememberUpdatedState(doZoom)
     val doSeekCb by rememberUpdatedState(doSeek)
     val seekActive by rememberUpdatedState(seekSide != 0)
     LaunchedEffect(alignCenter) { if (alignCenter && m.isVideo) offset = Offset.Zero }
@@ -531,11 +573,17 @@ private fun MediaPage(
                 if (ok == null || !tap) return@awaitEachGesture
                 val now = System.currentTimeMillis()
                 val dir = if (down.position.x < size.width / 2f) -1 else 1
+                val inCenter = down.position.x > size.width / 3f && down.position.x < size.width * 2f / 3f
                 if (seekActive || (pending != null && now - lastTap < 300L)) {
                     pending?.cancel()
                     pending = null
                     lastTap = 0L
-                    doSeekCb(dir)
+                    if (inCenter && !seekActive) {
+                        // double tap di tengah: zoom in / kembali ke skala awal
+                        doZoomCb(down.position, Offset(size.width / 2f, size.height / 2f))
+                    } else {
+                        doSeekCb(dir)
+                    }
                 } else {
                     lastTap = now
                     pending = scope.launch {
@@ -647,10 +695,12 @@ private fun MediaPage(
             if (m.isVideo && active) VideoSurface(player, m.ratio)
         }
         if (m.isVideo && seekSide != 0) {
+            Box(
+                Modifier.align(if (seekSide < 0) Alignment.CenterStart else Alignment.CenterEnd).fillMaxWidth(0.5f),
+                Alignment.Center
+            ) {
             Column(
-                Modifier.align(if (seekSide < 0) Alignment.CenterStart else Alignment.CenterEnd)
-                    .padding(horizontal = 40.dp)
-                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                Modifier.background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -660,6 +710,7 @@ private fun MediaPage(
                 )
                 Text("${if (seekSide < 0) "-" else "+"}${seekTotal} dtk", color = Color.White,
                     style = MaterialTheme.typography.titleMedium)
+            }
             }
         }
     }
@@ -684,6 +735,34 @@ private fun VideoSurface(player: ExoPlayer, initialRatio: Float) {
         onRelease = { player.clearVideoTextureView(it) },
         modifier = if (ratio > 0f) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize()
     )
+}
+
+@Composable
+private fun DoubleTapIcon(icon: ImageVector, desc: String, onSingle: () -> Unit, onDouble: () -> Unit) {
+    val single by rememberUpdatedState(onSingle)
+    val double by rememberUpdatedState(onDouble)
+    Box(
+        Modifier.size(40.dp).pointerInput(Unit) {
+            detectTapGestures(onTap = { single() }, onDoubleTap = { double() })
+        },
+        Alignment.Center
+    ) { Icon(icon, desc, tint = Color.White) }
+}
+
+@Composable
+private fun SpeedButton(vertical: Boolean, speed: Float, onSpeed: (Float) -> Unit, onTouch: () -> Unit) {
+    var speedMenu by remember { mutableStateOf(false) }
+    Box {
+        OptButton(vertical, Icons.Default.Speed, speedText(speed), "Kecepatan") { speedMenu = true; onTouch() }
+        DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
+            Speeds.forEach { s ->
+                DropdownMenuItem(
+                    text = { Text(speedText(s) + if (s == speed) "  ✓" else "") },
+                    onClick = { speedMenu = false; onSpeed(s) }
+                )
+            }
+        }
+    }
 }
 
 /** Slider paling bawah: tombol play/pause di kiri, slider panjang, waktu di kanan. */
@@ -755,20 +834,9 @@ private fun VideoOptions(
     onOrient: () -> Unit,
     onTouch: () -> Unit
 ) {
-    var speedMenu by remember { mutableStateOf(false) }
     val accent = Color(0xFF64B5F6)
     val items: @Composable () -> Unit = {
-        Box {
-            OptButton(vertical, Icons.Default.Speed, speedText(speed), "Kecepatan") { speedMenu = true; onTouch() }
-            DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
-                Speeds.forEach { s ->
-                    DropdownMenuItem(
-                        text = { Text(speedText(s) + if (s == speed) "  ✓" else "") },
-                        onClick = { speedMenu = false; onSpeed(s) }
-                    )
-                }
-            }
-        }
+        SpeedButton(vertical, speed, onSpeed, onTouch)
         OptButton(
             vertical, if (repeat == RepeatKind.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
             repeat.label, "Repeat: ${repeat.label}",

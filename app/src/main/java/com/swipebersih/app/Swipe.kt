@@ -50,20 +50,23 @@ val EraseColor = Color(0xFFD93A3A)
 
 private val ChipWidth = 100.dp
 
-private data class Step(val key: String, val wasErased: Boolean, val wasKept: Boolean)
+private data class Step(val key: String, val wasErased: Boolean, val wasKept: Boolean, val wasFav: Boolean)
 
 @Composable
 fun SwipeScreen(
     media: List<Media>,
     erased: Set<String>,
     kept: Set<String>,
+    favs: Set<String>,
     store: Store,
+    initialFolder: String?,
     onMark: (Set<String>, Set<String>) -> Unit,
+    onFavs: (Set<String>) -> Unit,
     onExit: () -> Unit,
     onOpenErase: () -> Unit
 ) {
-    var group by remember { mutableStateOf(Group.ALL) }
-    var groupValue by remember { mutableStateOf<String?>(null) }
+    var group by remember { mutableStateOf(if (initialFolder != null) Group.FOLDER else Group.ALL) }
+    var groupValue by remember { mutableStateOf<String?>(initialFolder) }
     var sort by remember { mutableStateOf(Sort.NEWEST) }
     var currentKey by remember { mutableStateOf<String?>(null) }
     var right by remember { mutableStateOf(store.buttonsRight) }
@@ -92,7 +95,7 @@ fun SwipeScreen(
 
     fun decide(erase: Boolean) {
         val m = current ?: return
-        history.add(Step(m.key, m.key in erased, m.key in kept))
+        history.add(Step(m.key, m.key in erased, m.key in kept, m.key in favs))
         if (erase) update(erased + m.key, kept - m.key) else update(erased - m.key, kept + m.key)
         val next = if (skip) {
             items.drop(index + 1).firstOrNull { undecided(it) }
@@ -112,7 +115,29 @@ fun SwipeScreen(
             if (step.wasErased) erased + step.key else erased - step.key,
             if (step.wasKept) kept + step.key else kept - step.key
         )
+        onFavs(if (step.wasFav) favs + step.key else favs - step.key)
         currentKey = step.key
+    }
+
+    // Geser ke bawah: tandai favorit (sekaligus Keep, lanjut ke berikutnya). Jika sudah favorit: lepas tanda.
+    fun favorite() {
+        val m = current ?: return
+        if (m.key in favs) {
+            onFavs(favs - m.key)
+            return
+        }
+        history.add(Step(m.key, m.key in erased, m.key in kept, false))
+        onFavs(favs + m.key)
+        update(erased - m.key, kept + m.key)
+        val next = if (skip) {
+            items.drop(index + 1).firstOrNull { undecided(it) }
+                ?: items.take(index).firstOrNull { undecided(it) }
+                ?: items.getOrNull(index + 1)
+                ?: m
+        } else {
+            items.getOrNull(index + 1) ?: m
+        }
+        currentKey = next.key
     }
 
     fun resetPosition() {
@@ -166,7 +191,7 @@ fun SwipeScreen(
         Box(Modifier.weight(1f).fillMaxWidth().zIndex(1f)) {
             if (current != null) {
                 key(current.key) {
-                    Viewer(current, onZoom = { zoomed = it }, onSwipe = { decide(it) })
+                    Viewer(current, isFav = current.key in favs, onZoom = { zoomed = it }, onSwipe = { decide(it) }, onFavorite = { favorite() })
                 }
             }
         }
@@ -197,6 +222,9 @@ fun SwipeScreen(
                     leadingIcon = { Icon(Icons.Default.SwapHoriz, null, Modifier.size(18.dp)) }
                 )
                 Spacer(Modifier.weight(1f))
+                if (current.key in favs) {
+                    Icon(Icons.Default.Star, "Favorit", Modifier.padding(end = 8.dp), tint = Color(0xFFFFC107))
+                }
                 val (status, color) = when (current.key) {
                     in erased -> "ERASE" to EraseColor
                     in kept -> "KEEP" to KeepColor
@@ -209,7 +237,7 @@ fun SwipeScreen(
         }
 
         Box(ui.fillMaxWidth()) {
-            Strip(items, index, erased, kept) { if (!zoomed) currentKey = items[it].key }
+            Strip(items, index, erased, kept, favs) { if (!zoomed) currentKey = items[it].key }
         }
 
         Row(
@@ -321,7 +349,7 @@ private fun Picker(label: String, options: List<String>, onPick: (Int) -> Unit) 
 }
 
 @Composable
-private fun Strip(items: List<Media>, index: Int, erased: Set<String>, kept: Set<String>, onClick: (Int) -> Unit) {
+private fun Strip(items: List<Media>, index: Int, erased: Set<String>, kept: Set<String>, favs: Set<String>, onClick: (Int) -> Unit) {
     val state = rememberLazyListState()
     LaunchedEffect(index, items) {
         if (items.isNotEmpty()) state.animateScrollToItem((index - 2).coerceAtLeast(0))
@@ -341,6 +369,7 @@ private fun Strip(items: List<Media>, index: Int, erased: Set<String>, kept: Set
             ) {
                 Thumb(m, 128, Modifier.fillMaxSize())
                 if (m.isVideo) Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp).align(Alignment.TopStart))
+                if (m.key in favs) Icon(Icons.Default.Star, null, Modifier.size(16.dp).align(Alignment.TopEnd), tint = Color(0xFFFFC107))
                 if (mark != null) {
                     Icon(
                         if (mark == EraseColor) Icons.Default.Delete else Icons.Default.Check, null,

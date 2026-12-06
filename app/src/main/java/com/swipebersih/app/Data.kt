@@ -33,7 +33,7 @@ data class Media(
 enum class Group(val label: String) { ALL("Semua"), MONTH("Per bulan"), WEEK("Per minggu"), FOLDER("Per folder") }
 
 enum class Sort(val label: String) {
-    NEWEST("Terbaru"), OLDEST("Terlama"), LARGEST("Terbesar"), SMALLEST("Terkecil")
+    NEWEST("Terbaru"), OLDEST("Terlama"), NAME("Nama"), LARGEST("Terbesar"), SMALLEST("Terkecil")
 }
 
 fun loadMedia(context: Context): List<Media> {
@@ -141,6 +141,7 @@ fun groupName(m: Media, group: Group): String {
 fun List<Media>.sortedFor(sort: Sort): List<Media> = when (sort) {
     Sort.NEWEST -> sortedByDescending { it.date }
     Sort.OLDEST -> sortedBy { it.date }
+    Sort.NAME -> sortedBy { it.name.lowercase() }
     Sort.LARGEST -> sortedByDescending { it.size }
     Sort.SMALLEST -> sortedBy { it.size }
 }
@@ -171,6 +172,17 @@ class Store(context: Context) {
     fun setRotation(key: String, degrees: Int) {
         rotPrefs.edit().apply { if (degrees == 0) remove(key) else putInt(key, degrees) }.apply()
     }
+
+    fun favs(): Set<String> = prefs.getStringSet("fav", emptySet())!!.toSet()
+    fun saveFavs(f: Set<String>) { prefs.edit().putStringSet("fav", f.toSet()).apply() }
+
+    var favAlbumView: Boolean
+        get() = prefs.getBoolean("favAlbumView", false)
+        set(v) { prefs.edit().putBoolean("favAlbumView", v).apply() }
+
+    var albumListSort: String
+        get() = prefs.getString("albumListSort", "NEWEST") ?: "NEWEST"
+        set(v) { prefs.edit().putString("albumListSort", v).apply() }
 
     var albumSeparators: Boolean
         get() = prefs.getBoolean("albumSep", false)

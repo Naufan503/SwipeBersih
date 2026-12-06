@@ -10,7 +10,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.ui.draw.alpha
+import kotlinx.coroutines.CoroutineScope
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -37,6 +41,7 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,15 +60,16 @@ private sealed interface Cell
 private data class HeaderCell(val label: String, val id: String) : Cell
 private data class TileCell(val m: Media) : Cell
 
-private fun buildCells(items: List<Media>, headers: Boolean): List<Cell> {
+private fun buildCells(items: List<Media>, headers: Boolean, withFolder: Boolean = false): List<Cell> {
     if (!headers) return items.map { TileCell(it) }
     val out = ArrayList<Cell>(items.size + 64)
-    var last: LocalDate? = null
+    var lastId: String? = null
     for (m in items) {
         val d = localDate(m.date)
-        if (d != last) {
-            out += HeaderCell(dayHeader(d), d.toString())
-            last = d
+        val id = if (withFolder) d.toString() + "|" + m.folder else d.toString()
+        if (id != lastId) {
+            out += HeaderCell(dayHeader(d) + if (withFolder) " • " + m.folder else "", id)
+            lastId = id
         }
         out += TileCell(m)
     }
@@ -105,9 +111,11 @@ fun MediaGrid(
     colsF: MutableFloatState,
     onOpen: (Media) -> Unit,
     selection: SelectionState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    favs: Set<String> = emptySet(),
+    headerFolder: Boolean = false
 ) {
-    val cells = remember(items, headers) { buildCells(items, headers) }
+    val cells = remember(items, headers, headerFolder) { buildCells(items, headers, headerFolder) }
     val cols = colsF.floatValue.roundToInt().coerceIn(1, MaxCols)
     val state = rememberLazyGridState()
     val density = LocalDensity.current
@@ -285,6 +293,13 @@ fun MediaGrid(
                             if (m.isVideo) TileBadge(durationText(m.durationMs), Modifier.align(Alignment.BottomEnd))
                             if (showSize) TileBadge(sizeText(m.size), Modifier.align(Alignment.BottomStart))
                         }
+                        if (m.key in favs && cols <= 12) {
+                            Icon(
+                                Icons.Default.Star, null,
+                                Modifier.align(Alignment.TopEnd).padding(3.dp).size(if (cols > 6) 12.dp else 18.dp),
+                                tint = Color(0xFFFFC107)
+                            )
+                        }
                         if (sel) {
                             val bw = if (cols > 12) 1.5.dp else 3.dp
                             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)).border(bw, Color.White))
@@ -300,12 +315,75 @@ fun MediaGrid(
                 }
             }
         }
+        FastScroller(state, cells, scope)
         marquee?.let { r ->
             Canvas(Modifier.fillMaxSize()) {
                 drawRect(SelectBlue.copy(alpha = 0.22f), r.topLeft, Size(r.width, r.height))
                 drawRect(SelectBlue, r.topLeft, Size(r.width, r.height), style = Stroke(2.dp.toPx()))
             }
         }
+    }
+}
+
+/** Slider di kanan (seperti scrollbar Windows / Google Foto) dengan label tanggal saat bergulir. */
+@Composable
+private fun BoxScope.FastScroller(state: LazyGridState, cells: List<Cell>, scope: CoroutineScope) {
+    val total = cells.size
+    val canScroll = state.canScrollForward || state.canScrollBackward
+    if (total < 2 || !canScroll) return
+    var dragging by remember { mutableStateOf(false) }
+    var dragFrac by remember { mutableFloatStateOf(0f) }
+    var showLabel by remember { mutableStateOf(false) }
+    val scrolling = state.isScrollInProgress
+    LaunchedEffect(scrolling, dragging) {
+        if (scrolling || dragging) showLabel = true else { delay(900); showLabel = false }
+    }
+    val frac = if (dragging) dragFrac else (state.firstVisibleItemIndex.toFloat() / (total - 1)).coerceIn(0f, 1f)
+    val idx = if (dragging) (dragFrac * (total - 1)).roundToInt() else state.firstVisibleItemIndex
+    val label = remember(idx, cells) {
+        var i = idx.coerceIn(0, total - 1)
+        var m: Media? = null
+        while (i < total && m == null) { m = (cells[i] as? TileCell)?.m; i++ }
+        if (m == null) { i = idx.coerceIn(0, total - 1); while (i >= 0 && m == null) { m = (cells[i] as? TileCell)?.m; i-- } }
+        m?.let { dateText(it.date) } ?: ""
+    }
+    val thumbH = 56.dp
+    BoxWithConstraints(
+        Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(26.dp)
+            .pointerInput(total) {
+                val thumbPx = thumbH.toPx()
+                fun fracAt(y: Float) = ((y - thumbPx / 2) / (size.height - thumbPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                detectVerticalDragGestures(
+                    onDragStart = { o ->
+                        dragging = true
+                        dragFrac = fracAt(o.y)
+                        scope.launch { state.scrollToItem((dragFrac * (total - 1)).roundToInt()) }
+                    },
+                    onDragEnd = { dragging = false },
+                    onDragCancel = { dragging = false },
+                    onVerticalDrag = { change, _ ->
+                        change.consume()
+                        dragFrac = fracAt(change.position.y)
+                        scope.launch { state.scrollToItem((dragFrac * (total - 1)).roundToInt()) }
+                    }
+                )
+            }
+    ) {
+        val y = (maxHeight - thumbH) * frac
+        if (showLabel && label.isNotEmpty()) {
+            Text(
+                label,
+                Modifier.align(Alignment.TopEnd).offset(x = (-30).dp, y = y + thumbH / 2 - 14.dp)
+                    .background(Color(0xFF303030), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelLarge, color = Color.White, maxLines = 1
+            )
+        }
+        Box(
+            Modifier.align(Alignment.TopEnd).offset(y = y).padding(end = 3.dp).width(if (dragging) 10.dp else 6.dp).height(thumbH)
+                .alpha(if (showLabel) 0.95f else 0.45f)
+                .background(if (dragging) SelectBlue else Color(0xFFBDBDBD), RoundedCornerShape(5.dp))
+        )
     }
 }
 
@@ -347,10 +425,21 @@ fun SelectionActions(
     selection: SelectionState,
     items: List<Media>,
     onErase: (List<Media>) -> Unit,
-    onClip: (List<Media>, Boolean) -> Unit
+    onClip: (List<Media>, Boolean) -> Unit,
+    favs: Set<String> = emptySet(),
+    onFav: ((List<Media>) -> Unit)? = null
 ) {
     val chosen = remember(items, selection.keys) { items.filter { it.key in selection.keys } }
     val none = chosen.isEmpty()
+    if (onFav != null) {
+        val allFav = !none && chosen.all { it.key in favs }
+        IconButton(onClick = { onFav(chosen); selection.exit() }, enabled = !none) {
+            Icon(
+                if (allFav) Icons.Default.Star else Icons.Default.StarBorder, "Favorit",
+                tint = if (allFav) Color(0xFFFFC107) else LocalContentColor.current
+            )
+        }
+    }
     IconButton(onClick = { onClip(chosen, false); selection.exit() }, enabled = !none) {
         Icon(Icons.Default.ContentCopy, "Salin")
     }
@@ -383,7 +472,7 @@ fun ScreenBar(
 }
 
 @Composable
-private fun SelectionPrune(selection: SelectionState, items: List<Media>) {
+fun SelectionPrune(selection: SelectionState, items: List<Media>) {
     LaunchedEffect(items) {
         if (selection.keys.isNotEmpty()) {
             val alive = items.mapTo(HashSet()) { it.key }
@@ -403,7 +492,9 @@ fun MediaTab(
     onOpen: (Media) -> Unit,
     onSwipe: () -> Unit,
     onErase: (List<Media>) -> Unit,
-    onClip: (List<Media>, Boolean) -> Unit
+    onClip: (List<Media>, Boolean) -> Unit,
+    favs: Set<String>,
+    onFav: (List<Media>) -> Unit
 ) {
     val selection = remember { SelectionState() }
     SelectionPrune(selection, items)
@@ -412,14 +503,14 @@ fun MediaTab(
             if (selection.active) "${selection.keys.size} dipilih" else title,
             "${items.size} • ${sizeText(items.sumOf { it.size })}"
         ) {
-            if (selection.active) SelectionActions(selection, items, onErase, onClip) else SwipeButton(onSwipe)
+            if (selection.active) SelectionActions(selection, items, onErase, onClip, favs, onFav) else SwipeButton(onSwipe)
             SelectButton(selection, items)
         }
         if (items.isEmpty()) {
             Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Tidak ada media") }
         } else {
             MediaGrid(items, headers = true, showSize = false, colsF = colsF, onOpen = onOpen, selection = selection,
-                modifier = Modifier.weight(1f).fillMaxWidth())
+                modifier = Modifier.weight(1f).fillMaxWidth(), favs = favs)
         }
     }
 }
@@ -439,28 +530,77 @@ private fun ClipBanner(clipboard: Clip, onCancel: () -> Unit) {
     }
 }
 
+enum class AlbumSort(val label: String) {
+    NEWEST("Terbaru"), NAME("Nama"), LARGEST("Ukuran: terbesar"), SMALLEST("Ukuran: terkecil")
+}
+
+const val MaxAlbumCols = 8
+
 @Composable
 fun AlbumList(
     albums: List<AlbumInfo>,
     clipboard: Clip?,
+    colsF: MutableFloatState,
+    sort: AlbumSort,
+    onSort: (AlbumSort) -> Unit,
     onOpen: (String) -> Unit,
     onPaste: (String) -> Unit,
-    onCancelClip: () -> Unit
+    onCancelClip: () -> Unit,
+    title: String = "Album",
+    barActions: @Composable RowScope.() -> Unit = {}
 ) {
+    val cols = colsF.floatValue.roundToInt().coerceIn(1, MaxAlbumCols)
+    var menu by remember { mutableStateOf(false) }
+    val sorted = remember(albums, sort) {
+        when (sort) {
+            AlbumSort.NEWEST -> albums.sortedByDescending { it.cover.date }
+            AlbumSort.NAME -> albums.sortedBy { it.name.lowercase() }
+            AlbumSort.LARGEST -> albums.sortedByDescending { it.size }
+            AlbumSort.SMALLEST -> albums.sortedBy { it.size }
+        }
+    }
     Column(Modifier.fillMaxSize()) {
-        ScreenBar("Album", "${albums.size} album")
+        ScreenBar(title, "${albums.size} album") {
+            barActions()
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.Sort, "Urutan album") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    AlbumSort.entries.forEach { s ->
+                        DropdownMenuItem(
+                            text = { Text(s.label) },
+                            leadingIcon = { if (s == sort) Icon(Icons.Default.Check, null) else Spacer(Modifier.size(24.dp)) },
+                            onClick = { onSort(s); menu = false }
+                        )
+                    }
+                }
+            }
+        }
         if (clipboard != null) ClipBanner(clipboard, onCancelClip)
         LazyVerticalGrid(
-            GridCells.Fixed(2), Modifier.weight(1f).fillMaxWidth(),
+            GridCells.Fixed(cols),
+            Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.count { it.pressed } >= 2) {
+                            val zoom = event.calculateZoom()
+                            if (zoom != 1f) colsF.floatValue = (colsF.floatValue / zoom).coerceIn(1f, MaxAlbumCols.toFloat())
+                            event.changes.forEach { it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            },
             contentPadding = PaddingValues(8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(albums, key = { it.name }) { a ->
+            items(sorted, key = { it.name }) { a ->
                 Column(Modifier.clickable { onOpen(a.name) }) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp))) {
-                        Thumb(a.cover, 384, Modifier.fillMaxSize())
-                        if (clipboard != null) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(if (cols > 4) 6.dp else 12.dp))) {
+                        val px = with(LocalDensity.current) { (LocalConfiguration.current.screenWidthDp.dp / cols).roundToPx() }
+                        Thumb(a.cover, px, Modifier.fillMaxSize())
+                        if (clipboard != null && cols <= 4) {
                             IconButton(
                                 onClick = { onPaste(a.name) },
                                 modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
@@ -468,9 +608,11 @@ fun AlbumList(
                             ) { Icon(Icons.Default.ContentPaste, "Tempel di sini") }
                         }
                     }
-                    Text(a.name, Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleSmall)
-                    Text("${a.count} • ${sizeText(a.size)}", style = MaterialTheme.typography.bodySmall)
+                    if (cols <= 5) {
+                        Text(a.name, Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleSmall)
+                        Text("${a.count} • ${sizeText(a.size)}", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
@@ -490,7 +632,9 @@ fun AlbumDetail(
     onSwipe: () -> Unit,
     onPaste: () -> Unit,
     onErase: (List<Media>) -> Unit,
-    onClip: (List<Media>, Boolean) -> Unit
+    onClip: (List<Media>, Boolean) -> Unit,
+    favs: Set<String>,
+    onFav: (List<Media>) -> Unit
 ) {
     val selection = remember { SelectionState() }
     SelectionPrune(selection, items)
@@ -507,7 +651,7 @@ fun AlbumDetail(
             "${items.size} • ${sizeText(items.sumOf { it.size })}", onBack
         ) {
             if (selection.active) {
-                SelectionActions(selection, items, onErase, onClip)
+                SelectionActions(selection, items, onErase, onClip, favs, onFav)
             } else {
                 if (clipboard != null) {
                     IconButton(onClick = onPaste) { Icon(Icons.Default.ContentPaste, "Tempel di sini") }
@@ -541,7 +685,8 @@ fun AlbumDetail(
             sorted, headers = separators && dateSort, showSize = bySize, colsF = colsF,
             onOpen = { m -> onOpen(sorted, m) },
             selection = selection,
-            modifier = Modifier.weight(1f).fillMaxWidth()
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            favs = favs
         )
     }
 }

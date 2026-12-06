@@ -27,6 +27,7 @@ import kotlinx.coroutines.withContext
 private enum class HomeTab(val label: String, val icon: ImageVector) {
     VIDEO("Video", Icons.Default.Videocam),
     PHOTO("Foto", Icons.Default.Photo),
+    FAV("Favorit", Icons.Default.Star),
     ALBUM("Album", Icons.Default.PhotoAlbum),
     ERASE("Erase", Icons.Default.Delete)
 }
@@ -34,7 +35,7 @@ private enum class HomeTab(val label: String, val icon: ImageVector) {
 private data class ViewerReq(val list: List<Media>, val startKey: String)
 
 /** kind: 0 semua, 1 foto, 2 video. folder null = semua folder. */
-private data class SwipeReq(val kind: Int, val folder: String?)
+private data class SwipeReq(val kind: Int, val folder: String?, val initialFolder: String? = null)
 
 @Composable
 fun App() {
@@ -45,6 +46,9 @@ fun App() {
     var all by remember { mutableStateOf<List<Media>?>(null) }
     var erased by remember { mutableStateOf(store.erased()) }
     var kept by remember { mutableStateOf(store.kept()) }
+    var favs by remember { mutableStateOf(store.favs()) }
+    var albumSort by remember { mutableStateOf(runCatching { AlbumSort.valueOf(store.albumListSort) }.getOrDefault(AlbumSort.NEWEST)) }
+    val albumColsF = remember { mutableFloatStateOf(2f) }
     var tab by remember { mutableStateOf(HomeTab.PHOTO) }
     var album by remember { mutableStateOf<String?>(null) }
     var viewer by remember { mutableStateOf<ViewerReq?>(null) }
@@ -160,6 +164,30 @@ fun App() {
         toast((if (cut) "Dipotong " else "Disalin ") + "${list.size} file. Buka Album tujuan, ketuk ikon tempel")
     }
 
+    fun setFavs(f: Set<String>) { favs = f; store.saveFavs(f) }
+    fun toggleFav(list: List<Media>) {
+        val ks = list.mapTo(HashSet()) { it.key }
+        if (ks.all { it in favs }) setFavs(favs - ks) else setFavs(favs + ks)
+    }
+    fun favCopyAll(unmark: Boolean) {
+        val list = media.filter { it.key in favs && it.key !in erased }
+        scope.launch {
+            val results = withContext(Dispatchers.IO) {
+                list.map { m -> copyMedia(context, m, destRelPath(m, "Favorite", media)!!) }
+            }
+            if (unmark) setFavs(favs - list.filterIndexed { i, _ -> results[i].ok }.mapTo(HashSet()) { it.key })
+            reportOps(results, "Disalin ke Favorite")
+            reload()
+        }
+    }
+    fun favCutAll() {
+        val list = media.filter { it.key in favs && it.key !in erased }
+        if (list.isEmpty()) return
+        moving = list to "Favorite"
+        val intent = MediaStore.createWriteRequest(context.contentResolver, list.map { it.uri })
+        moveLauncher.launch(IntentSenderRequest.Builder(intent.intentSender).build())
+    }
+
     // Mode swipe (keep / erase)
     val swipeReq = swipe
     if (swipeReq != null) {
@@ -170,8 +198,10 @@ fun App() {
             }
         }
         SwipeScreen(
-            media = scoped, erased = erased, kept = kept, store = store,
+            media = scoped, erased = erased, kept = kept, favs = favs, store = store,
+            initialFolder = swipeReq.initialFolder,
             onMark = { e, k -> update(e, k) },
+            onFavs = { f -> setFavs(f) },
             onExit = { swipe = null },
             onOpenErase = { swipe = null; viewer = null; tab = HomeTab.ERASE }
         )
@@ -211,13 +241,27 @@ fun App() {
                     "Foto", photos, colsF,
                     onOpen = { m -> viewer = ViewerReq(photos, m.key) },
                     onSwipe = { swipe = SwipeReq(1, null) },
+                    favs = favs, onFav = { l -> toggleFav(l) },
                     onErase = { list -> eraseMany(list) },
                     onClip = { list, cut -> clipMany(list, cut) }
+                )
+                HomeTab.FAV -> FavoriteScreen(
+                    items = visible.filter { it.key in favs }.sortedByDescending { it.date },
+                    favs = favs, store = store, colsF = colsF, albumColsF = albumColsF,
+                    albumSort = albumSort, onAlbumSort = { albumSort = it; store.albumListSort = it.name },
+                    onOpen = { list, m -> viewer = ViewerReq(list, m.key) },
+                    onSwipe = { swipe = SwipeReq(0, null) },
+                    onErase = { list -> eraseMany(list) },
+                    onClip = { list, cut -> clipMany(list, cut) },
+                    onFav = { l -> toggleFav(l) },
+                    onCopyAll = { u -> favCopyAll(u) },
+                    onCutAll = { favCutAll() }
                 )
                 HomeTab.VIDEO -> MediaTab(
                     "Video", videos, colsF,
                     onOpen = { m -> viewer = ViewerReq(videos, m.key) },
                     onSwipe = { swipe = SwipeReq(2, null) },
+                    favs = favs, onFav = { l -> toggleFav(l) },
                     onErase = { list -> eraseMany(list) },
                     onClip = { list, cut -> clipMany(list, cut) }
                 )
@@ -226,7 +270,8 @@ fun App() {
                     val inAlbum = if (name == null) emptyList() else visible.filter { it.folder == name }
                     if (name == null) {
                         AlbumList(
-                            albums, clipboard,
+                            albums, clipboard, albumColsF, albumSort,
+                            onSort = { albumSort = it; store.albumListSort = it.name },
                             onOpen = { album = it },
                             onPaste = { paste(it) },
                             onCancelClip = { clipboard = null }
@@ -238,7 +283,8 @@ fun App() {
                             name = name, items = inAlbum, store = store, colsF = colsF, clipboard = clipboard,
                             onBack = { album = null },
                             onOpen = { list, m -> viewer = ViewerReq(list, m.key) },
-                            onSwipe = { swipe = SwipeReq(0, name) },
+                            onSwipe = { swipe = SwipeReq(0, null, name) },
+                            favs = favs, onFav = { l -> toggleFav(l) },
                             onPaste = { paste(name) },
                             onErase = { list -> eraseMany(list) },
                             onClip = { list, cut -> clipMany(list, cut) }

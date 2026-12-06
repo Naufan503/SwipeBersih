@@ -41,11 +41,15 @@ import kotlin.math.abs
 
 /** onSwipe(true) = erase (geser kiri), onSwipe(false) = keep (geser kanan) */
 @Composable
-fun Viewer(media: Media, onZoom: (Boolean) -> Unit, onSwipe: (Boolean) -> Unit) {
+fun Viewer(media: Media, isFav: Boolean, onZoom: (Boolean) -> Unit, onSwipe: (Boolean) -> Unit, onFavorite: () -> Unit) {
     val scope = rememberCoroutineScope()
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var swipe by remember { mutableFloatStateOf(0f) }
+    var swipeY by remember { mutableFloatStateOf(0f) }
+    var sticky by remember { mutableStateOf(false) }
+    var lastTap by remember { mutableLongStateOf(0L) }
+    val favCallback by rememberUpdatedState(onFavorite)
     var resetJob by remember { mutableStateOf<Job?>(null) }
     val zoomCallback by rememberUpdatedState(onZoom)
     val swipeCallback by rememberUpdatedState(onSwipe)
@@ -69,18 +73,23 @@ fun Viewer(media: Media, onZoom: (Boolean) -> Unit, onSwipe: (Boolean) -> Unit) 
             Modifier.weight(1f).fillMaxWidth()
                 .pointerInput(Unit) {
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitFirstDown(requireUnconsumed = false)
                         resetJob?.cancel() // selama jari menempel, zoom tidak kembali
+                        val t0 = System.currentTimeMillis()
+                        var moved = 0f
+                        var doubled = false
                         var multi = false
                         var cancelled = true
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val pressed = event.changes.count { it.pressed }
+                                event.changes.firstOrNull { it.pressed }?.let { moved = maxOf(moved, (it.position - down.position).getDistance()) }
                                 if (pressed == 0) break
                                 if (pressed >= 2) {
                                     multi = true
                                     swipe = 0f
+                                    swipeY = 0f
                                     val newScale = (scale * event.calculateZoom()).coerceIn(1f, 6f)
                                     val center = Offset(size.width / 2f, size.height / 2f)
                                     val focus = event.calculateCentroid(useCurrent = false) - center
@@ -90,19 +99,47 @@ fun Viewer(media: Media, onZoom: (Boolean) -> Unit, onSwipe: (Boolean) -> Unit) 
                                 } else if (scale > 1.01f) {
                                     offset += event.calculatePan()
                                 } else if (!multi) {
-                                    swipe += event.changes.first { it.pressed }.positionChange().x
+                                    val ch = event.changes.first { it.pressed }
+                                    swipe += ch.positionChange().x
+                                    swipeY += ch.positionChange().y
+                                    moved = maxOf(moved, (ch.position - down.position).getDistance())
                                 }
                                 event.changes.forEach { it.consume() }
                             }
                             cancelled = false
                         } finally {
-                            if (!cancelled && !multi && scale <= 1.01f && abs(swipe) > size.width * 0.28f) {
-                                swipeCallback(swipe < 0)
+                            val now = System.currentTimeMillis()
+                            if (!cancelled && !multi && moved < 24f && now - t0 < 300L) {
+                                // ketuk: dua ketukan beruntun = zoom in / kembali ke ukuran awal
+                                if (now - lastTap < 320L) {
+                                    lastTap = 0L
+                                    doubled = true
+                                    if (scale > 1.01f) {
+                                        scale = 1f; offset = Offset.Zero; sticky = false
+                                    } else {
+                                        val focus = down.position - Offset(size.width / 2f, size.height / 2f)
+                                        scale = 2.5f
+                                        offset = focus - focus * 2.5f
+                                        sticky = true
+                                    }
+                                } else {
+                                    lastTap = now
+                                }
+                            } else if (!cancelled && !multi && scale <= 1.01f) {
+                                if (abs(swipeY) > size.height * 0.18f && swipeY > abs(swipe)) {
+                                    favCallback()
+                                } else if (abs(swipe) > size.width * 0.28f) {
+                                    swipeCallback(swipe < 0)
+                                }
                             }
                             swipe = 0f
+                            swipeY = 0f
                             if (scale <= 1.01f) {
                                 scale = 1f
                                 offset = Offset.Zero
+                                sticky = false
+                            } else if (doubled || sticky) {
+                                // zoom dari double tap bertahan sampai di-double tap lagi
                             } else {
                                 resetJob = scope.launch {
                                     delay(3000)
@@ -123,7 +160,7 @@ fun Viewer(media: Media, onZoom: (Boolean) -> Unit, onSwipe: (Boolean) -> Unit) 
                 scaleX = scale
                 scaleY = scale
                 translationX = offset.x + swipe
-                translationY = offset.y
+                translationY = offset.y + (if (swipeY > 0f && swipeY > abs(swipe)) swipeY else 0f)
                 rotationZ = swipe / 80f
             }
             Box(transform.fillMaxSize(), Alignment.Center) {
@@ -134,7 +171,17 @@ fun Viewer(media: Media, onZoom: (Boolean) -> Unit, onSwipe: (Boolean) -> Unit) 
                     VideoSurface(player)
                 }
             }
-            if (abs(swipe) > 20f) {
+            if (swipeY > 20f && swipeY > abs(swipe) && scale <= 1.01f) {
+                Row(
+                    Modifier.background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
+                        .border(4.dp, Color(0xFFFFC107), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 24.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Star, null, tint = Color(0xFFFFC107), modifier = Modifier.size(36.dp))
+                    Text(if (isFav) " LEPAS" else " FAVORIT", color = Color(0xFFFFC107), style = MaterialTheme.typography.displaySmall)
+                }
+            } else if (abs(swipe) > 20f) {
                 Text(
                     if (swipe < 0) "ERASE" else "KEEP",
                     color = if (swipe < 0) EraseColor else KeepColor,
