@@ -247,9 +247,9 @@ fun SwipeScreen(
         ) {
             val buttons: @Composable () -> Unit = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RoundButton(Icons.Default.Check, "Keep", KeepColor, !zoomed && current != null) { decide(false) }
-                    RoundButton(Icons.Default.Undo, "Undo", Color.DarkGray, !zoomed && history.isNotEmpty()) { undo() }
                     RoundButton(Icons.Default.Delete, "Erase", EraseColor, !zoomed && current != null) { decide(true) }
+                    RoundButton(Icons.Default.Undo, "Undo", Color.DarkGray, !zoomed && history.isNotEmpty()) { undo() }
+                    RoundButton(Icons.Default.Check, "Keep", KeepColor, !zoomed && current != null) { decide(false) }
                 }
             }
             if (right) {
