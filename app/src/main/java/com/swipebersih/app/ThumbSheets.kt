@@ -31,7 +31,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Cache thumbnail mini (96px) yang dikemas dalam "lembar" (sheet): satu lembar = 8x8 thumbnail
- * = satu gambar WebP 768x768. Dipakai grid rapat (lebih dari OpenCols kolom): grid menggambar
+ * = satu gambar WebP 768x768. Dipakai grid rapat (lebih dari OpenCols = 6 kolom): grid menggambar
  * langsung dari lembar, tanpa memanggil sistem per foto.
  *
  * Penyimpanan (filesDir/sheets): s<N>.webp per lembar dan index.bin (id media -> nomor entri).

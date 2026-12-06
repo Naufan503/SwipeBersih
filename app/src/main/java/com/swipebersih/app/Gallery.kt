@@ -63,11 +63,20 @@ import kotlin.math.roundToInt
 const val MaxCols = 60
 
 /**
- * Sampai sebanyak ini kolom, ketuk media = buka. Di atasnya (grid rapat, mulai OpenCols + 1 = 8 kolom)
- * ketukan biasa tidak membuka: tile hanya digambar ringan dari thumbnail mini. Untuk membuka foto di grid
- * rapat, ketuk satu foto: muncul kaca pembesar (lihat CoarseGrid.kt), lalu pilih fotonya.
+ * Sampai sebanyak ini kolom dipakai grid biasa (LazyVerticalGrid). Di atasnya (grid rapat, mulai OpenCols + 1 = 7
+ * kolom) tile digambar ringan dari thumbnail mini di satu Canvas (CoarseGrid.kt).
  */
-const val OpenCols = 7
+const val OpenCols = 6
+
+/** Sampai sebanyak ini kolom, ketuk media = langsung buka (juga di grid rapat 7-12 kolom). */
+const val DirectOpenCols = 12
+
+/**
+ * Di atas [DirectOpenCols] kolom (mulai 13) ketuk satu foto memunculkan kaca pembesar (lihat CoarseGrid.kt),
+ * lalu pilih fotonya. Ukuran kaca: [LensMinN] x [LensMinN] di 13 kolom, naik sampai [LensMaxN] x [LensMaxN] di MaxCols.
+ */
+const val LensMinN = 4
+const val LensMaxN = 7
 
 /**
  * Di atas sebanyak ini kolom, penanda foto terakhir dilihat berupa huruf X + lingkaran yang mengecil.
@@ -206,14 +215,20 @@ fun MediaGrid(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val coarse = cols > OpenCols
-    // Kedipan border tepi grid: tanda "belum bisa dibuka" (ketuk saat rapat) atau "sudah bisa dibuka" (tiba di OpenCols)
+    // Kedipan border tepi grid: tanda ketuk sudah langsung membuka foto (tiba di DirectOpenCols kolom atau kurang)
     val flash = remember { Animatable(0f) }
     fun blink() {
         scope.launch { repeat(3) { flash.animateTo(1f, tween(120)); flash.animateTo(0f, tween(200)) } }
     }
+    // penanda foto terakhir dilihat: diambil sekali per kemunculan grid (setelah viewer ditutup), diputar sekali:
+    // setelah selesai / disentuh / kolom diubah, markKey jadi null supaya tidak berulang saat grid
+    // berpindah antara grid rapat dan grid biasa. Harus dideklarasikan sebelum dipakai di bawah.
+    var markKey by remember { mutableStateOf(LastViewed.take()) }
+    val markBlink = remember { Animatable(0f) }
     var prevCols by remember { mutableIntStateOf(cols) }
     LaunchedEffect(cols) {
-        if (prevCols > OpenCols && cols <= OpenCols) blink()
+        // tiba di jumlah kolom tempat ketuk langsung membuka foto: border tepi berkedip
+        if (prevCols > DirectOpenCols && cols <= DirectOpenCols) blink()
         if (cols != prevCols) markKey = null
         prevCols = cols
     }
@@ -224,12 +239,6 @@ fun MediaGrid(
 
     val days = remember(cells) { DayGroups(cells) }
     val daysNow by rememberUpdatedState(days)
-    // penanda foto terakhir dilihat: sekali per kemunculan grid (setelah viewer ditutup)
-    // hanya diputar sekali: setelah selesai / disentuh / kolom diubah, markKey jadi null supaya tidak berulang
-    // saat grid berpindah antara grid rapat dan grid biasa
-    var markKey by remember { mutableStateOf(LastViewed.take()) }
-    val markBlink = remember { Animatable(0f) }
-
     BoxWithConstraints(modifier) {
         val gap = if (cols > 12) 1.dp else 2.dp
         val tilePx = with(density) { ((maxWidth - gap * (cols - 1)) / cols).roundToPx() }.coerceAtLeast(1)

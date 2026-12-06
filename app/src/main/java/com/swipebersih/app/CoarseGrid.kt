@@ -146,8 +146,16 @@ internal class CoarseLayout(
     }
 }
 
-/** Jumlah tile per sisi kaca pembesar: 7x7 di kolom terbanyak (MaxCols), mengecil sampai 5x5 di kolom sedikit. */
-internal fun lensN(cols: Int): Int = if (cols >= (OpenCols + 1 + MaxCols) / 2) 7 else 5
+/**
+ * Jumlah tile per sisi kaca pembesar: LensMaxN (7) di kolom terbanyak (MaxCols), mengecil linear sampai
+ * LensMinN (4) di kolom pertama yang memakai kaca (DirectOpenCols + 1 = 13). Ukuran genap: tile yang diketuk
+ * ada sedikit di kanan-bawah titik tengah.
+ */
+internal fun lensN(cols: Int): Int {
+    val from = DirectOpenCols + 1
+    val f = ((cols - from).toFloat() / (MaxCols - from).coerceAtLeast(1)).coerceIn(0f, 1f)
+    return (LensMinN + f * (LensMaxN - LensMinN)).roundToInt().coerceIn(LensMinN, LensMaxN)
+}
 
 /** Status kaca pembesar (muncul saat satu foto diketuk di grid rapat). */
 internal class Lens {
@@ -283,11 +291,11 @@ private fun drawMarkerBlink(nc: android.graphics.Canvas, p: MarkPaints, tx: Floa
 }
 
 /**
- * Grid rapat (lebih dari OpenCols kolom): satu Canvas, tanpa node per tile. Thumbnail diambil langsung
+ * Grid rapat (lebih dari OpenCols = 6 kolom): satu Canvas, tanpa node per tile. Thumbnail diambil langsung
  * dari lembar thumbnail mini ([ThumbSheets]). Scroll, fling, cubit zoom, ketuk, tahan dan seret-pilih
  * dihitung sendiri dari posisi sentuhan.
  *
- * Ketuk satu foto: muncul kaca pembesar (n x n foto di sekitarnya, urutan grid tetap, bukan zoom
+ * Sampai DirectOpenCols (12) kolom ketuk langsung membuka foto. Di atasnya, ketuk satu foto: muncul kaca pembesar (n x n foto di sekitarnya, urutan grid tetap, bukan zoom
  * biasa), foto lain meredup. Pilih foto dengan mengetuknya, atau sentuh kaca lalu geser jempol dan lepas.
  * Foto langsung dibuka; setelah viewer ditutup grid tetap di jumlah kolom semula.
  */
@@ -701,7 +709,7 @@ internal fun CoarseGrid(
                         onMarquee(null)
                     }
                 }
-                // ketuk: pilih (mode select) atau buka kaca pembesar di tengah foto yang diketuk
+                // ketuk: pilih (mode select), langsung buka (sampai 12 kolom), atau kaca pembesar di foto yang diketuk (13+ kolom)
                 .pointerInput(layout) {
                     detectTapGestures(
                         onTap = { p ->
@@ -711,8 +719,13 @@ internal fun CoarseGrid(
                                 val lay = holder[0] ?: layout
                                 val idx = lay.tileAt(p.x, p.y + scroll)
                                 if (idx >= 0) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    openLens(idx, lay)
+                                    if (lay.cols <= DirectOpenCols) {
+                                        // 7-12 kolom: tile cukup besar, langsung buka tanpa kaca pembesar
+                                        (cells.getOrNull(idx) as? TileCell)?.m?.let { onOpen(it) }
+                                    } else {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        openLens(idx, lay)
+                                    }
                                 }
                             }
                         }
