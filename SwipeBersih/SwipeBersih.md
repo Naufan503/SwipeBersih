@@ -1,0 +1,56 @@
+# SwipeBersih: catatan untuk update dan fix bug
+
+Status (6 Des 2026): sudah dicoba pemilik app dan berjalan normal. Checklist di bawah belum dicek satu per satu.
+
+## Kebutuhan (dari pemilik app)
+- Hapus foto/video cepat: swipe atau tombol Keep, Undo (tengah), Erase.
+- Tombol berdekatan untuk satu tangan, bisa dipindah ke kiri atau kanan.
+- Atas: nama folder dan tombol panel Erase. Thumbnail (ikon warna keep/erase) di bawah, dekat tombol.
+- Grouping per bulan, minggu, folder; urut tanggal atau ukuran.
+- Menandai hanya mencatat lokasi file. Tanda tersimpan setelah app ditutup.
+- Panel Erase: restore/batal, hapus permanen dengan verifikasi.
+- Foto tampil utuh tanpa crop. Video autoplay, slider, mute, play/pause.
+- Zoom dua jari (foto dan video): UI hilang, kembali setelah 3 detik kecuali jari masih menempel.
+
+## Teknis
+Android native, Kotlin + Jetpack Compose, minSdk 30, compileSdk/targetSdk 35,
+AGP 8.7.3, Kotlin 2.0.21, Gradle 8.9, JDK 17, Media3 1.5.1, Coil 2.7.0.
+
+## File (app/src/main/java/com/swipebersih/app/)
+| File | Isi |
+|---|---|
+| MainActivity.kt | Izin media, setup Coil |
+| Data.kt | Query MediaStore, grouping, sort, Store (tanda) |
+| App.kt | Layar utama, keep/erase/undo, thumbnail, hapus permanen |
+| Viewer.kt | Swipe, zoom, video |
+| TrashScreen.kt | Panel Erase, restore, konfirmasi |
+
+## Perilaku
+- SharedPreferences "marks": set URI `erase` dan `keep`, plus posisi tombol `right`.
+- File hanya dihapus lewat `MediaStore.createDeleteRequest`, per 500 file.
+- Kiri = erase, kanan = keep, ambang 28% lebar area preview. Zoom maksimal 6x.
+- Undo hanya di memori; direset saat ganti grup atau urutan.
+- Pilihan grup, urutan, dan posisi terakhir tidak disimpan.
+- Video diputar berulang.
+
+## Build
+Android Studio: Build > Build APK. Atau GitHub Actions: workflow "Build APK".
+
+## Checklist tes (belum dilakukan)
+- [ ] Build berhasil
+- [ ] Izin akses penuh dan sebagian (Android 14+)
+- [ ] Tanda tetap ada setelah app ditutup
+- [ ] Hapus permanen dan batal di dialog sistem (pakai file salinan)
+- [ ] Hapus lebih dari 500 file
+- [ ] Swipe, zoom, reset 3 detik pada foto dan video
+- [ ] Slider, mute, pause saat app ke background
+- [ ] Lancar dengan ribuan media (grouping dihitung di UI thread)
+
+## Lapor bug
+Sertakan: tipe HP, versi Android, langkah, yang diharapkan vs yang terjadi, dan pesan error/log.
+Kirim juga file ini bersama ZIP kode terbaru.
+
+## Riwayat
+- 1.0: versi awal.
+- 1.1 (belum di-build/dites): total file dan size yang ditandai di samping tombol Erase; posisi dan total size folder di atas; tanggal, size media, status KEEP/ERASE di bawah; opsi lewati yang sudah ditandai (disimpan); label swipe berkotak.
+- 1.2 (belum di-build/dites): deretan thumbnail dipindah ke bawah, di atas tombol.

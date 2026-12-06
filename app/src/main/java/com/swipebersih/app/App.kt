@@ -175,6 +175,9 @@ fun App() {
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
+                IconButton(onClick = { right = !right; store.buttonsRight = right }, enabled = !zoomed) {
+                    Icon(Icons.Default.SwapHoriz, "Pindah posisi tombol")
+                }
                 val marked = media.filter { it.key in erased }
                 Column(Modifier.padding(end = 8.dp), horizontalAlignment = Alignment.End) {
                     Text("${marked.size} file", style = MaterialTheme.typography.labelMedium)
@@ -209,9 +212,10 @@ fun App() {
         }
 
         if (current != null) {
-            Column(ui.fillMaxWidth().padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("${dateText(current.date)} • ${sizeText(current.size)}",
-                    style = MaterialTheme.typography.bodyMedium)
+            Row(
+                ui.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 FilterChip(
                     selected = skip,
                     enabled = !zoomed,
@@ -220,8 +224,10 @@ fun App() {
                         skip = !skip
                         store.skipMarked = skip
                     },
-                    label = { Text(if (skip) "Lewati yang sudah ditandai: ON" else "Lewati yang sudah ditandai: OFF") }
+                    label = { Text("Skip") },
+                    leadingIcon = { Icon(Icons.Default.SkipNext, null, Modifier.size(18.dp)) }
                 )
+                Spacer(Modifier.weight(1f))
                 val (status, color) = when (current.key) {
                     in erased -> "ERASE" to EraseColor
                     in kept -> "KEEP" to KeepColor
@@ -233,25 +239,49 @@ fun App() {
             }
         }
 
-        Box(ui.fillMaxWidth().padding(top = 8.dp)) {
-                Strip(items, index, erased, kept) { if (!zoomed) currentKey = items[it].key }
+        Box(ui.fillMaxWidth()) {
+            Strip(items, index, erased, kept) { if (!zoomed) currentKey = items[it].key }
         }
 
         Row(
-            ui.fillMaxWidth().padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp, if (right) Alignment.End else Alignment.Start),
+            ui.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val swap: @Composable () -> Unit = {
-                IconButton(onClick = { right = !right; store.buttonsRight = right }, enabled = !zoomed) {
-                    Icon(Icons.Default.SwapHoriz, "Pindah posisi tombol")
+            val buttons: @Composable () -> Unit = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RoundButton(Icons.Default.Check, "Keep", KeepColor, !zoomed && current != null) { decide(false) }
+                    RoundButton(Icons.Default.Undo, "Undo", Color.DarkGray, !zoomed && history.isNotEmpty()) { undo() }
+                    RoundButton(Icons.Default.Delete, "Erase", EraseColor, !zoomed && current != null) { decide(true) }
                 }
             }
-            if (right) swap()
-            RoundButton(Icons.Default.Check, "Keep", KeepColor, !zoomed && current != null) { decide(false) }
-            RoundButton(Icons.Default.Undo, "Undo", Color.DarkGray, !zoomed && history.isNotEmpty()) { undo() }
-            RoundButton(Icons.Default.Delete, "Erase", EraseColor, !zoomed && current != null) { decide(true) }
-            if (!right) swap()
+            if (right) {
+                InfoCard(current, Modifier.weight(1f), Alignment.Start)
+                buttons()
+            } else {
+                buttons()
+                InfoCard(current, Modifier.weight(1f), Alignment.End)
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoCard(m: Media?, modifier: Modifier, align: Alignment.Horizontal) {
+    val context = LocalContext.current
+    val info by produceState(Info("", ""), m?.key) {
+        value = Info("", "")
+        if (m != null) value = withContext(Dispatchers.IO) { loadInfo(context, m) }
+    }
+    Column(modifier, horizontalAlignment = align) {
+        if (m != null) {
+            val style = MaterialTheme.typography.labelMedium
+            Text("${dateText(m.date)} • ${sizeText(m.size)}", style = style, maxLines = 1)
+            HorizontalDivider(Modifier.padding(vertical = 3.dp))
+            // baris perangkat dibiarkan kosong jika tidak ada, supaya tinggi tidak berubah
+            Text(info.device.ifBlank { " " }, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            HorizontalDivider(Modifier.padding(vertical = 3.dp))
+            Text(info.detail.ifBlank { " " }, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -261,7 +291,7 @@ private fun RoundButton(icon: ImageVector, label: String, color: Color, enabled:
     FilledIconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.size(68.dp),
+        modifier = Modifier.size(60.dp),
         shape = CircleShape,
         colors = IconButtonDefaults.filledIconButtonColors(containerColor = color, contentColor = Color.White)
     ) { Icon(icon, label, Modifier.size(30.dp)) }

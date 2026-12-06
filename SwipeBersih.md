@@ -54,3 +54,4 @@ Kirim juga file ini bersama ZIP kode terbaru.
 - 1.0: versi awal.
 - 1.1 (belum di-build/dites): total file dan size yang ditandai di samping tombol Erase; posisi dan total size folder di atas; tanggal, size media, status KEEP/ERASE di bawah; opsi lewati yang sudah ditandai (disimpan); label swipe berkotak.
 - 1.2 (belum di-build/dites): deretan thumbnail dipindah ke bawah, di atas tombol.
+- 1.3 (belum di-build/dites): tombol Skip (ikon + teks) di kiri atas thumbnail, status KEEP/ERASE sejajar di kanan; thumbnail tetap di atas tombol; info media (tanggal • size / perangkat dari EXIF / resolusi, durasi, fps) di baris paling bawah sejajar tombol, pindah sisi mengikuti tombol; tombol pindah sisi (swap) dipindah ke header. Info.kt baru. Perangkat kosong untuk video.
