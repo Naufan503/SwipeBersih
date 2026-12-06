@@ -366,6 +366,21 @@ internal fun CoarseGrid(
                     val ts = l.ts
                     val lod = ThumbSheets.lodFor(ts)
                     val firstRow = l.rowAt(sc)
+                    // siapkan (dekode) lembar untuk baris di luar layar DULU, lalu gambar baris yang kelihatan.
+                    // Urutan ini penting: lembar yang kelihatan jadi yang paling baru dipakai di cache,
+                    // jadi tidak ikut terbuang saat lembar prefetch masuk (penyebab tile berkedip kosong).
+                    fun prefetch(row: Int) {
+                        if (row < 0 || row >= l.rows || l.rowCount[row] <= 0) return
+                        val a = slots[l.rowFirst[row]]
+                        val b = slots[l.rowFirst[row] + l.rowCount[row] - 1]
+                        if (a >= 0) ThumbSheets.ensure(a / ThumbSheets.PER_SHEET, lod)
+                        if (b >= 0) ThumbSheets.ensure(b / ThumbSheets.PER_SHEET, lod)
+                    }
+                    val lastVisible = l.rowAt(sc + size.height)
+                    val ahead = l.rowAt(sc + size.height * 1.7f)
+                    for (pr in lastVisible + 1..ahead) prefetch(pr)
+                    val behind = l.rowAt((sc - size.height * 0.7f).coerceAtLeast(0f))
+                    for (pr in behind until firstRow) prefetch(pr)
                     var r = firstRow
                     while (r < l.rows) {
                         val top = l.rowTop[r] - sc
@@ -399,18 +414,6 @@ internal fun CoarseGrid(
                         }
                         r++
                     }
-                    // siapkan (dekode) lembar untuk baris tepat di atas dan di bawah layar supaya tidak muncul kosong saat scroll
-                    fun prefetch(row: Int) {
-                        if (row < 0 || row >= l.rows || l.rowCount[row] <= 0) return
-                        val a = slots[l.rowFirst[row]]
-                        val b = slots[l.rowFirst[row] + l.rowCount[row] - 1]
-                        if (a >= 0) ThumbSheets.ensure(a / ThumbSheets.PER_SHEET, lod)
-                        if (b >= 0) ThumbSheets.ensure(b / ThumbSheets.PER_SHEET, lod)
-                    }
-                    val ahead = l.rowAt(sc + size.height * 1.7f)
-                    for (pr in r until ahead + 1) prefetch(pr)
-                    val behind = l.rowAt((sc - size.height * 0.7f).coerceAtLeast(0f))
-                    for (pr in behind until firstRow) prefetch(pr)
                 }
             }
         }

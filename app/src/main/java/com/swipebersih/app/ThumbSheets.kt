@@ -75,10 +75,17 @@ object ThumbSheets {
     @Volatile private var building: Bitmap? = null
     @Volatile private var buildSheet = -1
 
-    // kunci = lembar * 4 + tingkat resolusi
-    private val cache = object : LruCache<Int, Bitmap>(48 * 1024 * 1024) {
+    // kunci = lembar * 4 + tingkat resolusi.
+    // Dua cache terpisah: lembar besar (96px / 48px) dan lembar kasar 24px yang kecil. Lembar kasar selalu
+    // muat banyak, jadi bisa dipakai sebagai cadangan (buram, bukan kosong) saat lembar besar terbuang dari cache.
+    private val maxMem = Runtime.getRuntime().maxMemory()
+    private val cache = object : LruCache<Int, Bitmap>((maxMem / 8).toInt().coerceIn(24 shl 20, 64 shl 20)) {
         override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount
     }
+    private val lowCache = object : LruCache<Int, Bitmap>((maxMem / 12).toInt().coerceIn(16 shl 20, 40 shl 20)) {
+        override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount
+    }
+    private fun cacheFor(lod: Int): LruCache<Int, Bitmap> = if (lod == LODS.size - 1) lowCache else cache
     private val loading = HashSet<Int>()
     private val failed = HashSet<Int>()
 
@@ -89,9 +96,13 @@ object ThumbSheets {
     /** Nomor entri untuk media ini; -2 = belum ada, -1 = gagal dibuat, >= 0 = valid. */
     fun slotOf(m: Media): Int = index[m.tid] ?: -2
 
-    /** Tingkat resolusi lembar yang cocok untuk tile sebesar [tilePx]: thumbnail terkecil yang tidak lebih kecil dari tile. */
+    /**
+     * Tingkat resolusi lembar untuk tile sebesar [tilePx]: thumbnail terkecil yang ukurannya cukup.
+     * Boleh diperbesar sampai sekitar 18%: tanpa ini grid 13-14 kolom (tile 51-55px) memakai lembar 96px
+     * yang 4x lebih besar di memori, sehingga muatan layar melebihi cache dan tile berkedip kosong.
+     */
     fun lodFor(tilePx: Float): Int {
-        for (i in LODS.indices.reversed()) if (CELL / LODS[i] >= tilePx) return i
+        for (i in LODS.indices.reversed()) if ((CELL / LODS[i]) * 1.18f >= tilePx) return i
         return 0
     }
 
@@ -99,7 +110,7 @@ object ThumbSheets {
     fun ensure(n: Int, lod: Int) {
         if (buildSheet == n) return
         val key = n * 4 + lod
-        if (cache.get(key) != null) return
+        if (cacheFor(lod).get(key) != null) return
         val d = dir ?: return
         val start = synchronized(loadLock) { key !in failed && loading.add(key) }
         if (!start) return
@@ -114,7 +125,7 @@ object ThumbSheets {
                         })
                     } else null
                     if (bmp != null) {
-                        cache.put(key, bmp)
+                        cacheFor(lod).put(key, bmp)
                         decodeVer++
                     } else {
                         synchronized(loadLock) { failed.add(key) }
@@ -133,9 +144,11 @@ object ThumbSheets {
      */
     fun sheet(n: Int, lod: Int): Bitmap? {
         if (buildSheet == n) building?.let { return it }
-        cache.get(n * 4 + lod)?.let { return it }
+        cacheFor(lod).get(n * 4 + lod)?.let { return it }
         ensure(n, lod)
-        for (o in 0..2) if (o != lod) cache.get(n * 4 + o)?.let { return it }
+        for (o in 0..2) if (o != lod) cacheFor(o).get(n * 4 + o)?.let { return it }
+        // belum ada apa pun: minta juga versi kasar (kecil, cepat) supaya yang tampil buram, bukan hitam
+        if (lod != LODS.size - 1) ensure(n, LODS.size - 1)
         return null
     }
 
@@ -256,7 +269,7 @@ object ThumbSheets {
     }
 
     private fun dropSheet(n: Int) {
-        for (o in 0..2) cache.remove(n * 4 + o)
+        for (o in 0..2) cacheFor(o).remove(n * 4 + o)
         synchronized(loadLock) { for (o in 0..2) failed.remove(n * 4 + o) }
     }
 
