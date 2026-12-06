@@ -22,6 +22,21 @@ Aplikasi Android buat beresin foto dan video dengan cepat, satu tangan, tanpa ta
 - 📁 **Album dan Favorit.** Urutkan, salin, dan pindah antar folder
 - 🔒 **Privat.** Tanpa izin internet, semua terjadi di HP kamu
 
+## Kenapa bukan galeri bawaan HP aja?
+
+Galeri bawaan biasanya dibuat serba bisa: ada akun, cloud, dan fitur AI. Pilah sengaja dibuat sebaliknya.
+
+| | Galeri bawaan / aplikasi foto umum | **Pilah** |
+|---|---|---|
+| **Internet** | Banyak fitur butuh internet atau akun, misalnya edit AI di Galeri Samsung butuh akun Samsung dan koneksi ([Samsung](https://www.samsung.com/us/support/answer/ANS10000934)) | **Tanpa izin internet.** Tidak ada kode yang bisa mengirim fotomu keluar |
+| **Data kamu** | Google Foto memakai foto, label wajah, dan info akun untuk fitur Gemini ([Google](https://support.google.com/photos/answer/15344015)) | Foto dan tanda Keep/Erase **tinggal di HP**, tanpa akun, tanpa analitik |
+| **Iklan dan rekomendasi** | HP Xiaomi punya iklan dan rekomendasi di sejumlah aplikasi sistem yang harus dimatikan manual ([Engadget](https://engadget.com/2284023/xiaomi-phone-why-so-many-ads)) | **Tanpa iklan**, tanpa akun, tanpa langganan |
+| **Fitur** | Penuh fitur AI, album otomatis, cloud | **Sederhana dan ringan.** Fokus: pilah, lihat, rapikan. **Tanpa AI** |
+| **Menghapus** | Sering sekali ketuk, sebagian masuk ke tempat sampah cloud | Ditandai dulu, ditinjau, baru hapus permanen dengan konfirmasi Android |
+| **Satu tangan** | Tombol tersebar | Tombol berdekatan di bawah, bisa ditukar kiri atau kanan |
+
+Lebih ringan juga karena tidak membawa mesin sinkronisasi, akun, atau model AI: yang ada hanya galeri, pemutar video, dan pemilah.
+
 ## Cara pakai
 
 1. Pasang APK dan izinkan akses foto dan video
