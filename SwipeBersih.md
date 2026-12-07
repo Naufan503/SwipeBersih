@@ -102,3 +102,6 @@ Kirim juga file ini bersama ZIP kode terbaru.
 - [ ] Cek: urut Terbesar/Terkecil di 20 dan 60 kolom lancar (scroll, cubit); sesudah set ukuran selesai tidak ada tile kosong
 - [ ] Cek: buka app pertama kali setelah update: set tanggal lama tidak dibuat ulang, set ukuran dibuat di latar; progres "pratinjau ukuran" tampil bila dilihat sebelum selesai
 - [ ] Cek: ganti urutan lalu buka foto di viewer: urutan geser kiri-kanan sama dengan grid
+- Update 15 (belum di-build/dites): (1) Fix slider kanan di grid rapat: CoarseScroller memakai onSeek lama (pointerInput(Unit)) sehingga setelah cubit zoom tetap memakai tata letak/jumlah kolom lama; kini lewat rememberUpdatedState. (2) Tombol Foto/Video sama di semua tab (ketuk = hanya itu, ketuk lagi = semua; tanpa ketuk-dua-kali pindah tab). Yang jadi toggle: Favorit / Album / Erase (ketuk tab yang sedang aktif = kembali ke Foto & Video; di dalam album, ketuk Album = ke daftar album dulu). (3) Kolom awal Foto/Video/Favorit/isi Album = 4 dan daftar Album = 4 (Erase tetap 3).
+- [ ] Cek: tarik slider kanan di 4, 20, 60 kolom, lalu cubit ganti kolom dan tarik lagi: posisi dan label tanggal sesuai
+- [ ] Cek: filter Foto/Video di Favorit, Album, Erase; toggle Favorit/Album/Erase kembali ke Foto & Video

@@ -1038,6 +1038,9 @@ private fun BoxScope.CoarseScroller(
     onSeekStart: () -> Unit
 ) {
     if (!canScroll) return
+    // pointerInput(Unit) hidup lama: tanpa ini onSeek memegang tata letak (jumlah kolom) lama setelah cubit zoom
+    val onSeekNow by rememberUpdatedState(onSeek)
+    val onSeekStartNow by rememberUpdatedState(onSeekStart)
     var dragging by remember { mutableStateOf(false) }
     var dragFrac by remember { mutableFloatStateOf(0f) }
     var showLabel by remember { mutableStateOf(false) }
@@ -1055,16 +1058,16 @@ private fun BoxScope.CoarseScroller(
                 detectVerticalDragGestures(
                     onDragStart = { o ->
                         dragging = true
-                        onSeekStart()
+                        onSeekStartNow()
                         dragFrac = fracAt(o.y)
-                        onSeek(dragFrac)
+                        onSeekNow(dragFrac)
                     },
                     onDragEnd = { dragging = false },
                     onDragCancel = { dragging = false },
                     onVerticalDrag = { change, _ ->
                         change.consume()
                         dragFrac = fracAt(change.position.y)
-                        onSeek(dragFrac)
+                        onSeekNow(dragFrac)
                     }
                 )
             }

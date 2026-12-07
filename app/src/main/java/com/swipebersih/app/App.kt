@@ -79,7 +79,7 @@ fun App() {
     fun selFor(key: String): SelectionState = selections.getOrPut(key) { SelectionState() }
     var favs by remember { mutableStateOf(store.favs()) }
     var albumSort by remember { mutableStateOf(runCatching { AlbumSort.valueOf(store.albumListSort) }.getOrDefault(AlbumSort.NEWEST)) }
-    val albumColsF = remember { mutableFloatStateOf(2f) }
+    val albumColsF = remember { mutableFloatStateOf(4f) }
     var tab by remember { mutableStateOf(HomeTab.MEDIA) }
     var filter by remember { mutableStateOf(MediaFilter.ALL) }
     var mediaSep by remember { mutableStateOf(store.mediaSeparators) }
@@ -90,36 +90,15 @@ fun App() {
     var viewer by remember { mutableStateOf<ViewerReq?>(null) }
     var swipe by remember { mutableStateOf<SwipeReq?>(null) }
     var clipboard by remember { mutableStateOf<Clip?>(null) }
-    val colsF = remember { mutableFloatStateOf(3f) }
+    val colsF = remember { mutableFloatStateOf(4f) }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
-    // Tombol Video / Foto. Di Foto & Video: ketuk = hanya jenis itu, ketuk lagi = semua.
-    // Di Favorit / Album / Erase: tiap tombol menyala / mati (keduanya menyala = semua); ketuk dua kali cepat =
-    // buka Foto & Video dengan filter itu: jenis yang diketuk sudah ada di filter sebelumnya -> filter sebelumnya
-    // dipertahankan, kalau belum -> hanya jenis yang diketuk.
-    var lastTapVideo by remember { mutableStateOf<Boolean?>(null) }
-    var lastTapAt by remember { mutableStateOf(0L) }
-    var preTapFilter by remember { mutableStateOf(MediaFilter.ALL) }
+    // Tombol Video / Foto: sama di semua tab. Ketuk = hanya jenis itu, ketuk lagi = semua.
+    // Yang menjadi toggle tab adalah tombol Favorit / Album / Erase: ketuk lagi di tab yang sama = kembali ke Foto & Video.
     fun tapFilter(isVideo: Boolean) {
         val only = if (isVideo) MediaFilter.VIDEO else MediaFilter.PHOTO
-        if (tab == HomeTab.MEDIA) {
-            filter = if (filter == only) MediaFilter.ALL else only
-            return
-        }
-        val now = android.os.SystemClock.uptimeMillis()
-        if (lastTapVideo == isVideo && now - lastTapAt < 350L) {
-            lastTapVideo = null
-            val pre = preTapFilter
-            filter = if (pre == MediaFilter.ALL || pre == only) pre else only
-            tab = HomeTab.MEDIA
-        } else {
-            preTapFilter = filter
-            lastTapVideo = isVideo
-            lastTapAt = now
-            // ketukan pertama langsung berlaku (menyalakan / mematikan jenis itu); satu-satunya yang menyala -> semua
-            filter = if (filter == MediaFilter.ALL) (if (isVideo) MediaFilter.PHOTO else MediaFilter.VIDEO) else MediaFilter.ALL
-        }
+        filter = if (filter == only) MediaFilter.ALL else only
     }
 
     fun reportOps(results: List<OpResult>, verb: String) {
@@ -405,9 +384,12 @@ fun App() {
             onVideo = { tapFilter(true) },
             onPhoto = { tapFilter(false) },
             onTab = { t ->
-                if (t == HomeTab.ALBUM && tab == HomeTab.ALBUM) album = null
-                if (t != tab) selections.values.forEach { it.exit() } // pindah tab: keluar dari mode select
-                tab = t
+                if (t == HomeTab.ALBUM && tab == HomeTab.ALBUM && album != null) {
+                    album = null // di dalam album: ketuk Album = kembali ke daftar album
+                } else {
+                    selections.values.forEach { it.exit() } // pindah tab: keluar dari mode select
+                    tab = if (t == tab) HomeTab.MEDIA else t // ketuk tab yang sedang aktif = toggle kembali ke Foto & Video
+                }
             }
         )
     }
