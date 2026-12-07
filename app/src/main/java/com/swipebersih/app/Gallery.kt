@@ -248,7 +248,9 @@ fun MediaGrid(
      */
     bySize: Boolean = false
 ) {
-    val sheets = ThumbSheets.of(bySize)
+    // daftar video saja (tab Video, atau album / favorit berisi video semua) punya set lembar sendiri
+    val videoOnly = remember(items) { items.isNotEmpty() && items.all { it.isVideo } }
+    val sheets = ThumbSheets.of(bySize, videoOnly)
     val cells = remember(items, headers, headerFolder, dateOf) { buildCells(items, headers, headerFolder, dateOf) }
     val cols = colsF.floatValue.roundToInt().coerceIn(1, maxCols)
     val density = LocalDensity.current
@@ -257,7 +259,7 @@ fun MediaGrid(
     val scope = rememberCoroutineScope()
     val coarse = cols > OpenCols
     // set lembar yang sedang dilihat dibuat lebih dulu kalau pembuatan di latar belakang belum selesai
-    LaunchedEffect(bySize) { ThumbSheets.prefer(bySize) }
+    LaunchedEffect(sheets) { ThumbSheets.prefer(sheets) }
     // Kedipan border tepi grid: tanda ketuk sudah langsung membuka foto (tiba di DirectOpenCols kolom atau kurang)
     val flash = remember { Animatable(0f) }
     fun blink() {

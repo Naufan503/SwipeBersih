@@ -57,16 +57,25 @@ object ThumbSheets {
     const val PER_SHEET = PER_ROW * PER_ROW
     internal const val SHEET_PX = CELL * PER_ROW
 
-    val date = SheetSet("sheets", compareByDescending<Media> { it.date })
-    val size = SheetSet("sheets_size", compareByDescending<Media> { it.size })
+    val date = SheetSet("sheets", "", { true }, compareByDescending<Media> { it.date })
+    val size = SheetSet("sheets_size", "ukuran ", { true }, compareByDescending<Media> { it.size })
+    /** Hanya video: tanpa ini daftar video saja (tab Video) mengambil tile dari lembar yang tersebar di antara foto. */
+    val videoDate = SheetSet("sheets_video", "video ", { it.isVideo }, compareByDescending<Media> { it.date })
+    val videoSize = SheetSet("sheets_video_size", "video ukuran ", { it.isVideo }, compareByDescending<Media> { it.size })
 
-    fun of(bySize: Boolean): SheetSet = if (bySize) size else date
+    private val every = listOf(date, size, videoDate, videoSize)
+
+    /** Set untuk daftar yang tampil: [videoOnly] = isinya video semua, [bySize] = diurutkan menurut ukuran. */
+    fun of(bySize: Boolean, videoOnly: Boolean = false): SheetSet = when {
+        videoOnly -> if (bySize) videoSize else videoDate
+        else -> if (bySize) size else date
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     private var lastApp: Context? = null
     private var lastList: List<Media>? = null
-    private var sizeFirst = false
+    private var preferred: SheetSet = date
 
     /**
      * Tingkat resolusi lembar untuk tile sebesar [tilePx]: thumbnail terkecil yang ukurannya cukup.
@@ -79,7 +88,7 @@ object ThumbSheets {
     }
 
     /**
-     * Pastikan semua media di [list] punya thumbnail mini di kedua set. Aman dipanggil berulang:
+     * Pastikan semua media di [list] punya thumbnail mini di semua set. Aman dipanggil berulang:
      * yang sudah ada di index dilewati, pekerjaan lama dibatalkan lalu dilanjutkan.
      */
     @Synchronized
@@ -88,27 +97,35 @@ object ThumbSheets {
         lastApp = app
         lastList = list
         job?.cancel()
-        val first = if (sizeFirst) size else date
-        val second = if (sizeFirst) date else size
+        val order = listOf(preferred) + every.filter { it !== preferred }
         job = scope.launch {
-            first.build(app, list)
-            second.build(app, list)
+            for (set in order) set.build(app, list)
         }
     }
 
-    /** Set yang sedang ditampilkan grid dibuat lebih dulu (dipanggil saat grid rapat muncul / urutan berganti). */
+    /**
+     * Set yang sedang ditampilkan grid dibuat lebih dulu (dipanggil saat grid rapat muncul / urutan berganti).
+     * Cache bitmap set lain dikosongkan supaya memori tidak berlipat.
+     */
     @Synchronized
-    fun prefer(bySize: Boolean) {
-        if (sizeFirst == bySize) return
-        sizeFirst = bySize
+    fun prefer(set: SheetSet) {
+        for (o in every) if (o !== set) o.trimCache()
+        if (preferred === set) return
+        preferred = set
         val a = lastApp ?: return
         val l = lastList ?: return
-        if (date.complete && size.complete) return
+        if (every.all { it.complete }) return
         sync(a, l)
     }
 }
 
-class SheetSet internal constructor(private val dirName: String, private val order: Comparator<Media>) {
+class SheetSet internal constructor(
+    private val dirName: String,
+    /** Awalan teks progres ("ukuran ", "video ", ...). */
+    val label: String,
+    private val accepts: (Media) -> Boolean,
+    private val order: Comparator<Media>
+) {
     private val CELL = ThumbSheets.CELL
     private val PER_ROW = ThumbSheets.PER_ROW
     private val PER_SHEET = ThumbSheets.PER_SHEET
@@ -128,7 +145,7 @@ class SheetSet internal constructor(private val dirName: String, private val ord
     var progressTotal by mutableIntStateOf(0)
         private set
 
-    val complete: Boolean get() = progressTotal > 0 && progressDone >= progressTotal
+    val complete: Boolean get() = loaded && progressDone >= progressTotal
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val buildGate = Semaphore(4)
@@ -162,6 +179,9 @@ class SheetSet internal constructor(private val dirName: String, private val ord
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val srcRect = Rect()
     private val dstRect = Rect()
+
+    /** Kosongkan bitmap di memori (file di penyimpanan tetap); dipakai saat set ini tidak sedang ditampilkan. */
+    fun trimCache() { cache.evictAll(); lowCache.evictAll() }
 
     /** Nomor entri untuk media ini; -2 = belum ada, -1 = gagal dibuat, >= 0 = valid. */
     fun slotOf(m: Media): Int = index[m.tid] ?: -2
@@ -215,9 +235,10 @@ class SheetSet internal constructor(private val dirName: String, private val ord
     /** Buat thumbnail yang belum ada untuk [list], urutan penempatan mengikuti [order] set ini. */
     internal suspend fun build(app: Context, list: List<Media>) {
         ensureLoaded(app)
-        val todo = list.sortedWith(order).filter { !index.containsKey(it.tid) }
-        progressTotal = list.size
-        progressDone = list.size - todo.size
+        val mine = list.filter(accepts)
+        val todo = mine.sortedWith(order).filter { !index.containsKey(it.tid) }
+        progressTotal = mine.size
+        progressDone = mine.size - todo.size
         if (todo.isEmpty()) return
         try {
             for (batch in todo.chunked(16)) {

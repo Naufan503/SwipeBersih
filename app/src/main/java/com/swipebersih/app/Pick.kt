@@ -31,7 +31,7 @@ class PickMode(
     val onCancel: () -> Unit,
     val onDone: (List<Media>) -> Unit
 ) {
-    /** Apakah media ini sesuai jenis yang diminta app asal (image/*, video/*, dst). */
+    /** Apakah media ini sesuai jenis yang diminta app asal (gambar, video, atau semua). */
     fun accepts(m: Media): Boolean {
         if (patterns.isEmpty()) return true
         val mime = m.mime.lowercase().ifEmpty { if (m.isVideo) "video/" else "image/" }

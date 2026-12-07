@@ -902,7 +902,7 @@ internal fun CoarseGrid(
 
         if (sheets.progressDone < sheets.progressTotal) {
             Text(
-                "Menyiapkan pratinjau ${if (sheets === ThumbSheets.size) "ukuran " else ""}${sheets.progressDone}/${sheets.progressTotal}",
+                "Menyiapkan pratinjau ${sheets.label}${sheets.progressDone}/${sheets.progressTotal}",
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
                     .background(Color(0xCC202020), RoundedCornerShape(14.dp))
                     .padding(horizontal = 12.dp, vertical = 5.dp),
