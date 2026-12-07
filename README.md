@@ -315,7 +315,7 @@ layar tampil seketika; daftar album dari `AlbumCache`; (2) setelah layar tergamb
 seluruh media dimuat di latar belakang lalu menggantikan daftar sebagian; (3) thumbnail
 mini dibuat paling akhir. Tanpa snapshot (peluncuran pertama) dipakai query kecil
 (150 terbaru + favorit + folder terakhir). Yang disimpan untuk sesi berikutnya: folder
-album yang sedang dibuka (selain itu app membuka Foto & Video). Waktu tiap tahap bisa
+album yang sedang dibuka atau tab Album (daftar album); selain itu app membuka Foto & Video. Waktu tiap tahap bisa
 dilihat di logcat dengan filter tag `PilahStart`.
 
 ## Tanda tangan APK

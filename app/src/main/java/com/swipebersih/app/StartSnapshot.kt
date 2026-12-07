@@ -30,6 +30,19 @@ class StartSnapshot(
             .distinctBy { it.key }
 
     companion object {
+        /**
+         * Susun snapshot dari daftar lengkap ([visible], tanpa item erase): tiap bagian sudah dalam urutan
+         * yang terakhir dipakai di tampilannya, jadi layar pertama sama persis dengan tampilan sebelumnya.
+         */
+        fun build(visible: List<Media>, favs: Set<String>, folder: String?, store: Store, count: Int): StartSnapshot =
+            StartSnapshot(
+                recent = visible.sortedFor(store.mediaSortEnum).take(count),
+                favs = visible.filter { it.key in favs }.sortedFor(store.favSortEnum).take(count),
+                folder = folder,
+                folderItems = if (folder == null) emptyList()
+                else visible.filter { it.folder == folder }.sortedFor(store.albumSortEnum).take(count)
+            )
+
         private const val FILE = "start_snapshot.json"
 
         fun load(context: Context): StartSnapshot? = try {

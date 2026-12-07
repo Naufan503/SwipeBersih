@@ -134,22 +134,32 @@ fun loadMedia(context: Context): List<Media> =
     queryMedia(context, imagesUri, false) + queryMedia(context, videosUri, true)
 
 /**
- * Muat cepat untuk tampilan pertama (cold start): hanya [count] media terbaru (tampilan default),
- * [count] terbaru di [folder] (folder terakhir dibuka, jika ada), dan semua yang ada di [favKeys].
+ * Muat cepat untuk tampilan pertama (cold start) saat belum ada snapshot di disk: [count] media teratas
+ * tiap tampilan menurut urutan yang terakhir dipakai (Foto/Video, isi [folder] terakhir, dan favorit).
  * Hasilnya sebagian saja; daftar lengkap menyusul lewat [loadMedia].
  */
-fun loadMediaQuick(context: Context, count: Int, folder: String?, favKeys: Set<String>): List<Media> {
-    val out = LinkedHashMap<String, Media>()
-    val order = "${MediaStore.MediaColumns.DATE_TAKEN} DESC"
-
-    fun newest(selection: String?, args: Array<String>?) {
-        val merged = queryMedia(context, imagesUri, false, selection, args, order, count) +
-            queryMedia(context, videosUri, true, selection, args, order, count)
-        for (m in merged.sortedByDescending { it.date }.take(count)) out.putIfAbsent(m.key, m)
+fun loadMediaQuick(
+    context: Context, count: Int, folder: String?, favKeys: Set<String>,
+    mediaSort: Sort, favSort: Sort, folderSort: Sort
+): StartSnapshot {
+    fun order(s: Sort) = when (s) {
+        Sort.NEWEST -> "${MediaStore.MediaColumns.DATE_TAKEN} DESC"
+        Sort.OLDEST -> "${MediaStore.MediaColumns.DATE_TAKEN} ASC"
+        Sort.NAME -> "${MediaStore.MediaColumns.DISPLAY_NAME} ASC"
+        Sort.LARGEST -> "${MediaStore.MediaColumns.SIZE} DESC"
+        Sort.SMALLEST -> "${MediaStore.MediaColumns.SIZE} ASC"
     }
-    newest(null, null)
-    if (folder != null) newest("${MediaStore.MediaColumns.BUCKET_DISPLAY_NAME} = ?", arrayOf(folder))
+    fun top(selection: String?, args: Array<String>?, sort: Sort): List<Media> {
+        val o = order(sort)
+        val merged = queryMedia(context, imagesUri, false, selection, args, o, count) +
+            queryMedia(context, videosUri, true, selection, args, o, count)
+        return merged.sortedFor(sort).take(count)
+    }
+    val recent = top(null, null, mediaSort)
+    val folderItems = if (folder != null)
+        top("${MediaStore.MediaColumns.BUCKET_DISPLAY_NAME} = ?", arrayOf(folder), folderSort) else emptyList()
 
+    val favItems = ArrayList<Media>()
     if (favKeys.isNotEmpty()) {
         val imageIds = ArrayList<Long>()
         val videoIds = ArrayList<Long>()
@@ -160,13 +170,13 @@ fun loadMediaQuick(context: Context, count: Int, folder: String?, favKeys: Set<S
         fun byIds(base: Uri, isVideo: Boolean, ids: List<Long>) {
             for (chunk in ids.chunked(400)) { // id numerik saja: aman dirangkai langsung
                 val sel = "${MediaStore.MediaColumns._ID} IN (${chunk.joinToString(",")})"
-                for (m in queryMedia(context, base, isVideo, sel)) out.putIfAbsent(m.key, m)
+                favItems += queryMedia(context, base, isVideo, sel)
             }
         }
         byIds(imagesUri, false, imageIds)
         byIds(videosUri, true, videoIds)
     }
-    return out.values.toList()
+    return StartSnapshot(recent, favItems.sortedFor(favSort).take(count), folder, folderItems)
 }
 
 private val locale = Locale("id", "ID")
@@ -299,6 +309,19 @@ class Store(context: Context) {
     var lastFolder: String?
         get() = prefs.getString("lastFolder", null)
         set(v) { prefs.edit().apply { if (v == null) remove("lastFolder") else putString("lastFolder", v) }.apply() }
+
+    /** True kalau app ditutup saat berada di tab Album (daftar album atau isi sebuah folder). */
+    var lastAlbumTab: Boolean
+        get() = prefs.getBoolean("lastAlbumTab", false)
+        set(v) { prefs.edit().putBoolean("lastAlbumTab", v).apply() }
+
+    /** Urutan terakhir tiap tampilan, dipakai membuat snapshot layar pertama sesuai urutan yang dilihat. */
+    val mediaSortEnum: Sort
+        get() = runCatching { Sort.valueOf(mediaSort) }.getOrDefault(Sort.NEWEST).takeIf { it in GallerySorts } ?: Sort.NEWEST
+    val favSortEnum: Sort
+        get() = runCatching { Sort.valueOf(favSort) }.getOrDefault(Sort.NEWEST).takeIf { it in GallerySorts } ?: Sort.NEWEST
+    val albumSortEnum: Sort
+        get() = runCatching { Sort.valueOf(albumSort) }.getOrDefault(Sort.NEWEST)
 
     var albumSeparators: Boolean
         get() = prefs.getBoolean("albumSep", false)

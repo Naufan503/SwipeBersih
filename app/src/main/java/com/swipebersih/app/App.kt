@@ -73,8 +73,11 @@ fun App() {
     // Sesi terakhir: kalau app ditutup saat berada di dalam sebuah folder album, buka lagi folder itu.
     // Selain itu (Foto & Video, Favorit, daftar Album, Erase) = tampilan default Foto & Video. Mode pilih selalu default.
     val restoreFolder = remember { if (pick == null) store.lastFolder else null }
+    val restoreAlbumTab = remember { pick == null && (store.lastAlbumTab || store.lastFolder != null) }
     // Snapshot layar pertama dari sesi sebelumnya (file kecil di disk): layar tampil tanpa menunggu MediaStore
     val snapshot = remember { if (pick == null) StartSnapshot.load(context) else null }
+    // Bagian layar pertama (per tampilan, sudah urut sesuai pilihan terakhir) selama daftar lengkap belum siap
+    var partial by remember { mutableStateOf(snapshot) }
     var all by remember {
         startLog("App dikomposisi, snapshot=${snapshot != null}")
         mutableStateOf<List<Media>?>(snapshot?.initialList(restoreFolder))
@@ -109,7 +112,7 @@ fun App() {
     var favs by remember { mutableStateOf(store.favs()) }
     var albumSort by remember { mutableStateOf(runCatching { AlbumSort.valueOf(store.albumListSort) }.getOrDefault(AlbumSort.NEWEST)) }
     val albumColsF = remember { mutableFloatStateOf(4f) }
-    var tab by remember { mutableStateOf(if (restoreFolder != null) HomeTab.ALBUM else HomeTab.MEDIA) }
+    var tab by remember { mutableStateOf(if (restoreAlbumTab) HomeTab.ALBUM else HomeTab.MEDIA) }
     var filter by remember { mutableStateOf(MediaFilter.ALL) }
     var mediaSep by remember { mutableStateOf(store.mediaSeparators) }
     // Posisi scroll disimpan di sini supaya tidak hilang saat viewer / swipe dibuka lalu ditutup
@@ -169,9 +172,14 @@ fun App() {
         // Tanpa snapshot (peluncuran pertama) atau snapshot bukan untuk folder yang dipulihkan: query kecil dulu
         val needQuick = snapshot == null || (restoreFolder != null && snapshot.folder != restoreFolder)
         if (needQuick) {
-            val quick = withContext(Dispatchers.IO) { loadMediaQuick(context, QuickCount, restoreFolder, store.favs()) }
-            if (quick.isNotEmpty()) all = quick
-            startLog("query kecil selesai: ${quick.size}")
+            val quick = withContext(Dispatchers.IO) {
+                loadMediaQuick(context, QuickCount, restoreFolder, store.favs(), store.mediaSortEnum, store.favSortEnum, store.albumSortEnum)
+            }
+            if (quick.recent.isNotEmpty()) {
+                partial = quick
+                all = quick.initialList(restoreFolder)
+            }
+            startLog("query kecil selesai: ${quick.recent.size}")
         }
         if (all != null) {
             // beri waktu layar pertama tergambar sebelum pekerjaan berat dimulai
@@ -182,10 +190,9 @@ fun App() {
         }
         val full = withContext(Dispatchers.IO) { loadMedia(context) }
         startLog("daftar lengkap dimuat: ${full.size}")
-        // Folder terakhir sudah tidak ada / kosong: arahkan ke tampilan default
+        // Folder terakhir sudah tidak ada / kosong: tampilkan daftar album
         if (restoreFolder != null && full.none { it.folder == restoreFolder && it.key !in erased }) {
             album = null
-            tab = HomeTab.MEDIA
         }
         all = full
         fullLoaded = true
@@ -193,7 +200,10 @@ fun App() {
 
     // Catat posisi untuk sesi berikutnya: hanya folder album yang terbuka (null = default)
     LaunchedEffect(tab, album) {
-        if (pick == null) store.lastFolder = if (tab == HomeTab.ALBUM) album else null
+        if (pick == null) {
+            store.lastFolder = if (tab == HomeTab.ALBUM) album else null
+            store.lastAlbumTab = tab == HomeTab.ALBUM
+        }
     }
 
     fun update(newErased: Set<String>, newKept: Set<String>) {
@@ -390,14 +400,26 @@ fun App() {
         delay(1500)
         val folderName = if (tab == HomeTab.ALBUM) album else null
         withContext(Dispatchers.IO) {
-            StartSnapshot.save(context, StartSnapshot(
-                recent = sortedAll.take(QuickCount),
-                favs = sortedAll.filter { it.key in favs }.take(QuickCount),
-                folder = folderName,
-                folderItems = if (folderName == null) emptyList() else sortedAll.filter { it.folder == folderName }.take(QuickCount)
-            ))
+            StartSnapshot.save(context, StartSnapshot.build(sortedAll, favs, folderName, store, QuickCount))
         }
     }
+    // Urutan diganti lalu app langsung ditutup: simpan lagi saat app ke background supaya snapshot ikut urutan terbaru
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (fullLoaded && pick == null) {
+            val folderName = if (tab == HomeTab.ALBUM) album else null
+            val vis = sortedAll
+            val fv = favs
+            scope.launch(Dispatchers.IO) {
+                StartSnapshot.save(context, StartSnapshot.build(vis, fv, folderName, store, QuickCount))
+            }
+        }
+    }
+
+    // Selama daftar lengkap belum siap, tiap tampilan memakai bagiannya sendiri dari snapshot (sudah urut)
+    val usePartial = !fullLoaded && partial != null
+    val pRecent = remember(partial, erased) { partial?.recent?.filter { it.key !in erased } ?: emptyList() }
+    val pFavs = remember(partial, erased) { partial?.favs?.filter { it.key !in erased } ?: emptyList() }
+    val pFolder = remember(partial, erased) { partial?.folderItems?.filter { it.key !in erased } ?: emptyList() }
 
     BackHandler(enabled = tab == HomeTab.ALBUM && album != null) { album = null }
 
@@ -406,7 +428,7 @@ fun App() {
             when (tab) {
                 HomeTab.MEDIA -> {
                     val list = when (filter) {
-                        MediaFilter.ALL -> sortedAll
+                        MediaFilter.ALL -> if (usePartial) pRecent else sortedAll
                         MediaFilter.PHOTO -> photos
                         MediaFilter.VIDEO -> videos
                     }
@@ -424,7 +446,8 @@ fun App() {
                     )
                 }
                 HomeTab.FAV -> FavoriteScreen(
-                    items = visible.filter { it.key in favs && filter.accepts(it) }.sortedByDescending { it.date },
+                    items = if (usePartial) pFavs.filter { filter.accepts(it) }
+                    else visible.filter { it.key in favs && filter.accepts(it) }.sortedByDescending { it.date },
                     filterLabel = filter.tag,
                     favs = favs, store = store, colsF = colsF, albumColsF = albumColsF,
                     albumSort = albumSort, onAlbumSort = { albumSort = it; store.albumListSort = it.name },
@@ -441,7 +464,9 @@ fun App() {
                 )
                 HomeTab.ALBUM -> {
                     val name = album
-                    val inAlbum = if (name == null) emptyList() else visible.filter { it.folder == name && filter.accepts(it) }
+                    val inAlbum = if (name == null) emptyList()
+                    else if (usePartial && partial?.folder == name) pFolder.filter { filter.accepts(it) }
+                    else visible.filter { it.folder == name && filter.accepts(it) }
                     if (name == null) {
                         AlbumList(
                             albums, clipboard, albumColsF, albumSort,
