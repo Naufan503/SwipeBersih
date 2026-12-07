@@ -76,7 +76,25 @@ fun App() {
     val eraseColsF = remember { mutableFloatStateOf(3f) }
     // Mode select tiap layar disimpan di sini: membuka preview (layar penuh) tidak menghapus ceklis yang sudah dipilih
     val selections = remember { HashMap<String, SelectionState>() }
-    fun selFor(key: String): SelectionState = selections.getOrPut(key) { SelectionState() }
+    // Mode pilih untuk app lain: mode select selalu aktif dan satu pilihan dipakai bersama semua tab
+    val pick = LocalPick.current
+    val pickSel = remember {
+        SelectionState().also { st ->
+            if (pick != null) {
+                st.active = true; st.sticky = true; st.limit = pick.limit
+                var lastWarn = 0L
+                st.onOverLimit = {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - lastWarn > 1500L) {
+                        lastWarn = now
+                        Toast.makeText(context, "Maksimal ${pick.limit} file", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+    fun selFor(key: String): SelectionState =
+        if (pick != null) pickSel else selections.getOrPut(key) { SelectionState() }
     var favs by remember { mutableStateOf(store.favs()) }
     var albumSort by remember { mutableStateOf(runCatching { AlbumSort.valueOf(store.albumListSort) }.getOrDefault(AlbumSort.NEWEST)) }
     val albumColsF = remember { mutableFloatStateOf(4f) }
@@ -95,9 +113,23 @@ fun App() {
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
     // Tombol Video / Foto: sama di semua tab. Ketuk = hanya jenis itu, ketuk lagi = semua.
-    // Yang menjadi toggle tab adalah tombol Favorit / Album / Erase: ketuk lagi di tab yang sama = kembali ke Foto & Video.
+    // Di luar tab Foto & Video: ketuk dua kali cepat = buka Foto & Video dengan filter jenis itu.
+    // Yang jadi toggle tab: Favorit / Album / Erase (ketuk tab yang sedang aktif = kembali ke Foto & Video).
+    var lastTapVideo by remember { mutableStateOf<Boolean?>(null) }
+    var lastTapAt by remember { mutableStateOf(0L) }
     fun tapFilter(isVideo: Boolean) {
         val only = if (isVideo) MediaFilter.VIDEO else MediaFilter.PHOTO
+        if (tab != HomeTab.MEDIA) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (lastTapVideo == isVideo && now - lastTapAt < 350L) {
+                lastTapVideo = null
+                filter = only
+                tab = HomeTab.MEDIA
+                return
+            }
+            lastTapVideo = isVideo
+            lastTapAt = now
+        }
         filter = if (filter == only) MediaFilter.ALL else only
     }
 
@@ -177,14 +209,15 @@ fun App() {
         }
     }
 
-    val media = all
+    // Mode pilih: hanya media yang sesuai jenis yang diminta app asal (foto saja, video saja, atau keduanya)
+    val media = remember(all, pick) { if (pick == null) all else all?.filter { pick.accepts(it) } }
     if (media == null) {
         Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
         return
     }
     val existing = remember(media) { media.mapTo(HashSet()) { it.key } as Set<String> }
     // Thumbnail mini untuk grid rapat dibuat/dilanjutkan di latar belakang
-    LaunchedEffect(media) { ThumbSheets.sync(context, media) }
+    LaunchedEffect(media) { ThumbSheets.sync(context, all ?: media) }
 
     fun paste(folder: String) {
         val c = clipboard ?: return
@@ -365,7 +398,7 @@ fun App() {
                         )
                     }
                 }
-                HomeTab.ERASE -> EraseTab(
+                HomeTab.ERASE -> if (pick == null) EraseTab(
                     items = media.filter { it.key in erased && filter.accepts(it) },
                     filterLabel = filter.tag,
                     erasedAt = erasedAt,
@@ -378,9 +411,16 @@ fun App() {
                     selection = selFor("erase")
                 )
             }
+            // Mode pilih untuk app lain: tombol bulat besar = selesai, kirim pilihan ke app asal
+            if (pick != null) {
+                val byKey = remember(media) { media.associateBy { it.key } }
+                PickDoneButton(count = pickSel.keys.size, limit = pick.limit) {
+                    pick.onDone(pickSel.keys.mapNotNull { byKey[it] })
+                }
+            }
         }
         HomeBar(
-            tab = tab, filter = filter, erasedCount = erased.size,
+            tab = tab, filter = filter, erasedCount = erased.size, eraseEnabled = pick == null,
             onVideo = { tapFilter(true) },
             onPhoto = { tapFilter(false) },
             onTab = { t ->
@@ -404,6 +444,7 @@ private fun HomeBar(
     tab: HomeTab,
     filter: MediaFilter,
     erasedCount: Int,
+    eraseEnabled: Boolean = true,
     onVideo: () -> Unit,
     onPhoto: () -> Unit,
     onTab: (HomeTab) -> Unit
@@ -431,7 +472,7 @@ private fun HomeBar(
         )
         BarItem(
             Icons.Default.Delete, "Erase", Modifier.weight(1f),
-            selected = tab == HomeTab.ERASE, badge = erasedCount, onClick = { onTab(HomeTab.ERASE) }
+            selected = tab == HomeTab.ERASE, badge = erasedCount, enabled = eraseEnabled, onClick = { onTab(HomeTab.ERASE) }
         )
     }
 }
@@ -449,17 +490,19 @@ private fun BarItem(
     side: Int = 0,
     merged: Boolean = false,
     badge: Int = 0,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val pillColor = cs.secondaryContainer
     val sel by animateFloatAsState(if (selected) 1f else 0f, label = "pillAlpha")
     val grow by animateFloatAsState(if (merged) 1f else 0f, label = "pillGrow")
-    val iconTint = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant
-    val labelTint = if (selected) cs.onSurface else cs.onSurfaceVariant
+    val dimAlpha = if (enabled) 1f else 0.38f // tidak aktif (mis. Erase di mode pilih) = abu-abu, tidak bisa diketuk
+    val iconTint = (if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant).copy(alpha = dimAlpha)
+    val labelTint = (if (selected) cs.onSurface else cs.onSurfaceVariant).copy(alpha = dimAlpha)
 
     Column(
-        modifier.defaultMinSize(minHeight = 80.dp).selectable(selected = selected, role = Role.Tab, onClick = onClick),
+        modifier.defaultMinSize(minHeight = 80.dp).selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {

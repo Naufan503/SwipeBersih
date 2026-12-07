@@ -134,16 +134,34 @@ private fun TileBadge(text: String, modifier: Modifier) {
     )
 }
 
-/** Status mode select satu layar galeri. */
+/**
+ * Status mode select satu layar galeri. [limit] membatasi jumlah pilihan (mode pilih untuk app lain): limit 1 =
+ * pilihan baru menggantikan yang lama; lebih dari itu = pilihan melebihi batas ditolak. [sticky] = mode select
+ * tidak bisa dimatikan (exit() tidak berefek).
+ */
 class SelectionState {
     var active by mutableStateOf(false)
-    var keys by mutableStateOf<Set<String>>(emptySet())
-    fun exit() { active = false; keys = emptySet() }
+    private var stored by mutableStateOf<Set<String>>(emptySet())
+    var limit: Int = Int.MAX_VALUE
+    var sticky: Boolean = false
+    var onOverLimit: (() -> Unit)? = null
+    var keys: Set<String>
+        get() = stored
+        set(v) { stored = clamp(v) }
+
+    private fun clamp(v: Set<String>): Set<String> {
+        if (v.size <= limit) return v
+        if (limit == 1) return setOf(v.lastOrNull { it !in stored } ?: v.last())
+        onOverLimit?.invoke()
+        return (v.filter { it in stored } + v.filter { it !in stored }).take(limit).toSet()
+    }
+
+    fun exit() { if (sticky) return; active = false; keys = emptySet() }
     fun start(key: String? = null) { active = true; if (key != null) keys = keys + key }
     fun toggle(key: String) { keys = if (key in keys) keys - key else keys + key }
 }
 
-private val SelectBlue = Color(0xFF2196F3)
+internal val SelectBlue = Color(0xFF2196F3)
 
 /**
  * Pengelompokan per hari (pembatas tanggal): memilih satu hari penuh atau rentang hari di mode select.
@@ -769,6 +787,7 @@ private fun BoxScope.FastScroller(state: LazyGridState, cells: List<Cell>, scope
 
 @Composable
 fun SwipeButton(onClick: () -> Unit) {
+    if (LocalPick.current != null) return // mode pilih untuk app lain: tidak ada mode swipe
     TextButton(onClick = onClick) {
         Icon(Icons.Default.SwapHoriz, null, Modifier.size(18.dp))
         Spacer(Modifier.width(4.dp))
@@ -781,13 +800,17 @@ fun SwipeButton(onClick: () -> Unit) {
 @Composable
 fun SelectButton(selection: SelectionState, items: List<Media>) {
     val haptic = LocalHapticFeedback.current
+    val pick = LocalPick.current
     Box(
         Modifier.size(48.dp).clip(CircleShape).combinedClickable(
-            onClick = { if (selection.active) selection.exit() else selection.start() },
+            // mode pilih untuk app lain: Select (biru) = batal, tutup Pilah dan kembali ke app asal
+            onClick = { if (pick != null) pick.onCancel() else if (selection.active) selection.exit() else selection.start() },
             onLongClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                selection.active = true
-                selection.keys = items.mapTo(HashSet()) { it.key }
+                if (pick == null) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    selection.active = true
+                    selection.keys = items.mapTo(HashSet()) { it.key }
+                }
             }
         ),
         Alignment.Center
@@ -815,6 +838,7 @@ fun SelectionActions(
     restore: Boolean = false,
     onDeleteForever: ((List<Media>) -> Unit)? = null
 ) {
+    if (LocalPick.current != null) return // mode pilih untuk app lain: tanpa erase / salin / potong / favorit
     val chosen = remember(items, selection.keys) { items.filter { it.key in selection.keys } }
     val none = chosen.isEmpty()
     if (onFav != null) {
@@ -871,14 +895,16 @@ fun ScreenBar(
 
 @Composable
 fun SelectionPrune(selection: SelectionState, items: List<Media>) {
+    val pick = LocalPick.current
     LaunchedEffect(items) {
-        if (selection.keys.isNotEmpty()) {
+        // mode pilih: satu pilihan dipakai bersama semua tab, jadi tidak dipangkas menurut isi satu layar
+        if (pick == null && selection.keys.isNotEmpty()) {
             val alive = items.mapTo(HashSet()) { it.key }
             val kept = selection.keys.filterTo(HashSet()) { it in alive }
             if (kept.size != selection.keys.size) selection.keys = kept
         }
     }
-    BackHandler(enabled = selection.active) { selection.exit() }
+    BackHandler(enabled = selection.active && pick == null) { selection.exit() }
 }
 
 /** Tombol urutan sendiri (ikon Sort), terpisah dari menu titik tiga. */

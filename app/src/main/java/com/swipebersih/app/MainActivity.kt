@@ -27,9 +27,23 @@ class MainActivity : ComponentActivity() {
                 .components { add(VideoFrameDecoder.Factory()) }
                 .build()
         )
+        // Dibuka app lain untuk memilih foto / video (GET_CONTENT, OPEN_DOCUMENT, PICK)?
+        val spec = parsePick(intent)
+        val pick = spec?.let {
+            PickMode(
+                limit = it.limit, patterns = it.patterns,
+                onCancel = { setResult(RESULT_CANCELED); finish() },
+                onDone = { list ->
+                    if (list.isEmpty()) setResult(RESULT_CANCELED) else setResult(RESULT_OK, buildPickResult(list))
+                    finish()
+                }
+            )
+        }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface(Modifier.fillMaxSize()) { Root() }
+                CompositionLocalProvider(LocalPick provides pick) {
+                    Surface(Modifier.fillMaxSize()) { Root() }
+                }
             }
         }
     }
