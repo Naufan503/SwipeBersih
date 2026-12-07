@@ -310,6 +310,11 @@ class Store(context: Context) {
         get() = prefs.getString("lastFolder", null)
         set(v) { prefs.edit().apply { if (v == null) remove("lastFolder") else putString("lastFolder", v) }.apply() }
 
+    /** Tampilkan media yang sudah ditandai erase di galeri (gelap, dengan ikon erase). Default mati. */
+    var showErased: Boolean
+        get() = prefs.getBoolean("showErased", false)
+        set(v) { prefs.edit().putBoolean("showErased", v).apply() }
+
     /** True kalau app ditutup saat berada di tab Album (daftar album atau isi sebuah folder). */
     var lastAlbumTab: Boolean
         get() = prefs.getBoolean("lastAlbumTab", false)

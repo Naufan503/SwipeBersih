@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -105,6 +107,36 @@ internal object LastViewed {
 internal sealed interface Cell
 internal data class HeaderCell(val label: String, val id: String) : Cell
 internal data class TileCell(val m: Media) : Cell
+/** Beberapa media erase yang berdekatan, dilipat jadi satu tile (ketuk untuk membuka, ketuk dua kali untuk melipat lagi). */
+internal data class GroupCell(val id: String, val members: List<Media>) : Cell
+
+internal class Grouped(val cells: List<Cell>, val groupOf: Map<String, String>)
+
+/**
+ * Media erase yang berurutan (tanpa pembatas tanggal di antaranya) dilipat jadi satu [GroupCell]. Satu media erase
+ * sendirian tetap tile biasa. Kelompok di [expanded] (id = key media pertama) tetap terbuka; [Grouped.groupOf]
+ * mencatat kelompok tiap media yang terbuka supaya bisa dilipat lagi.
+ */
+internal fun groupErased(cells: List<Cell>, erased: Set<String>, expanded: Set<String>): Grouped {
+    val out = ArrayList<Cell>(cells.size)
+    val groupOf = HashMap<String, String>()
+    var run = ArrayList<Media>()
+    fun flush() {
+        if (run.isEmpty()) return
+        if (run.size == 1) out += TileCell(run[0])
+        else {
+            val id = run[0].key
+            if (id in expanded) run.forEach { out += TileCell(it); groupOf[it.key] = id }
+            else out += GroupCell(id, run.toList())
+        }
+        run = ArrayList()
+    }
+    for (c in cells) {
+        if (c is TileCell && c.m.key in erased) run.add(c.m) else { flush(); out += c }
+    }
+    flush()
+    return Grouped(out, groupOf)
+}
 
 private val DefaultDateOf: (Media) -> Long = { it.date }
 
@@ -147,6 +179,14 @@ class SelectionState {
     var limit: Int = Int.MAX_VALUE
     var sticky: Boolean = false
     var onOverLimit: (() -> Unit)? = null
+    /** Media yang berstatus erase di layar ini (diisi grid). Dipakai aturan jenis pilihan di bawah. */
+    var erasedKeys: Set<String> = emptySet()
+    /**
+     * Jenis pilihan ditentukan media pertama yang dipilih: true = media erase, false = media biasa, null = kosong.
+     * Pilihan tidak bisa mencampur dua jenis itu.
+     */
+    val kindErased: Boolean? get() = stored.firstOrNull()?.let { it in erasedKeys }
+    fun allows(key: String): Boolean = kindErased.let { it == null || (key in erasedKeys) == it }
     var keys: Set<String>
         get() = stored
         set(v) { stored = clamp(v) }
@@ -159,8 +199,8 @@ class SelectionState {
     }
 
     fun exit() { if (sticky) return; active = false; keys = emptySet() }
-    fun start(key: String? = null) { active = true; if (key != null) keys = keys + key }
-    fun toggle(key: String) { keys = if (key in keys) keys - key else keys + key }
+    fun start(key: String? = null) { active = true; if (key != null && allows(key)) keys = keys + key }
+    fun toggle(key: String) { if (key in keys) keys = keys - key else if (allows(key)) keys = keys + key }
 }
 
 internal val SelectBlue = Color(0xFF2196F3)
@@ -169,7 +209,7 @@ internal val SelectBlue = Color(0xFF2196F3)
  * Pengelompokan per hari (pembatas tanggal): memilih satu hari penuh atau rentang hari di mode select.
  * Semua indeks mengacu ke daftar sel (pembatas + tile) yang sama dengan grid.
  */
-internal class DayGroups(cells: List<Cell>) {
+internal class DayGroups(cells: List<Cell>, erasedKeys: Set<String> = emptySet()) {
     val isHeader = BooleanArray(cells.size)
     /** indeks hari (urutan tampil) untuk setiap sel; -1 jika tidak ada pembatas */
     val dayOfCell = IntArray(cells.size) { -1 }
@@ -190,7 +230,7 @@ internal class DayGroups(cells: List<Cell>) {
                 isHeader[i] = true
                 dayOfCell[i] = ord
             } else if (c is TileCell) {
-                cur?.add(c.m.key)
+                if (c.m.key !in erasedKeys) cur?.add(c.m.key)
                 dayOfCell[i] = if (cur != null) ord else -1
             }
         }
@@ -248,18 +288,33 @@ fun MediaGrid(
      * Daftar ini diurutkan menurut ukuran: grid rapat memakai set lembar thumbnail urut ukuran
      * ([ThumbSheets.size]) supaya tile bertetangga ada di lembar yang sama (urut tanggal memakai [ThumbSheets.date]).
      */
-    bySize: Boolean = false
+    bySize: Boolean = false,
+    /**
+     * Media di [items] yang berstatus erase (hanya terisi saat "tampilkan media erase" aktif): digambar gelap dengan
+     * ikon erase, yang berdekatan dilipat jadi satu tile, dan pilihan tidak bisa mencampur media erase dengan biasa.
+     */
+    erasedKeys: Set<String> = emptySet()
 ) {
     // daftar video saja (tab Video, atau album / favorit berisi video semua) punya set lembar sendiri
     val videoOnly = remember(items) { items.isNotEmpty() && items.all { it.isVideo } }
     val sheets = ThumbSheets.of(bySize, videoOnly)
-    val cells = remember(items, headers, headerFolder, dateOf) { buildCells(items, headers, headerFolder, dateOf) }
     val cols = colsF.floatValue.roundToInt().coerceIn(1, maxCols)
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val coarse = cols > OpenCols
+    // Grid rapat tidak menampilkan media erase; grid biasa menampilkannya gelap dan berkelompok
+    val hasErased = erasedKeys.isNotEmpty()
+    val gridItems = remember(items, erasedKeys, coarse) { if (coarse && hasErased) items.filter { it.key !in erasedKeys } else items }
+    val baseCells = remember(gridItems, headers, headerFolder, dateOf) { buildCells(gridItems, headers, headerFolder, dateOf) }
+    var expanded by remember { mutableStateOf(emptySet<String>()) }
+    val grouped = remember(baseCells, erasedKeys, expanded, coarse) {
+        if (coarse || !hasErased) Grouped(baseCells, emptyMap()) else groupErased(baseCells, erasedKeys, expanded)
+    }
+    val cells = grouped.cells
+    val groupOf = grouped.groupOf
+    SideEffect { selection.erasedKeys = erasedKeys }
     // set lembar yang sedang dilihat dibuat lebih dulu kalau pembuatan di latar belakang belum selesai
     LaunchedEffect(sheets) { ThumbSheets.prefer(sheets) }
     // Kedipan border tepi grid: tanda ketuk sudah langsung membuka foto (tiba di DirectOpenCols kolom atau kurang)
@@ -284,8 +339,9 @@ fun MediaGrid(
     val selectedNow by rememberUpdatedState(selected)
     var marquee by remember { mutableStateOf<Rect?>(null) }
 
-    val days = remember(cells) { DayGroups(cells) }
+    val days = remember(cells, erasedKeys) { DayGroups(cells, erasedKeys) }
     val daysNow by rememberUpdatedState(days)
+    val erasedNow by rememberUpdatedState(erasedKeys)
     BoxWithConstraints(modifier) {
         val gap = if (cols > 12) 1.dp else 2.dp
         val tilePx = with(density) { ((maxWidth - gap * (cols - 1)) / cols).roundToPx() }.coerceAtLeast(1)
@@ -303,7 +359,7 @@ fun MediaGrid(
             GridAnchors.take(state)?.let { state.scrollToItem(it) }
             // kembali dari viewer: bawa foto terakhir dilihat ke layar (jika di luar layar) lalu kedipkan border-nya
             if (markKey != null) {
-                val mi = cells.indexOfFirst { it is TileCell && it.m.key == markKey }
+                val mi = cells.indexOfFirst { (it is TileCell && it.m.key == markKey) || (it is GroupCell && it.members.any { x -> x.key == markKey }) }
                 if (mi >= 0) {
                     snapshotFlow { state.layoutInfo.visibleItemsInfo.size }.first { it > 0 }
                     val li = state.layoutInfo
@@ -314,10 +370,17 @@ fun MediaGrid(
                         state.scrollToItem(mi, -(li.viewportSize.height / 2 - tile / 2))
                     }
                     delay(120)
-                    repeat(3) { markBlink.animateTo(1f, tween(120)); markBlink.animateTo(0f, tween(200)) }
+                    repeat(3) { markBlink.animateTo(1f, tween(120)); delay(160); markBlink.animateTo(0f, tween(200)) }
                 }
                 markKey = null
             }
+        }
+        val pos = remember(cells, cols) { GridPos(cells, cols) }
+        val selKind = selection.kindErased
+        fun cellSel(i: Int): Boolean = when (val x = cells.getOrNull(i)) {
+            is TileCell -> x.m.key in selected
+            is GroupCell -> x.members.all { it.key in selected }
+            else -> false
         }
         LazyVerticalGrid(
             columns = GridCells.Fixed(cols),
@@ -350,6 +413,7 @@ fun MediaGrid(
                     var curY = 0f
                     var scrolled = 0f
                     var selectMode = true
+                    var dragKind: Boolean? = null
                     var base: Set<String> = emptySet()
                     var rectSet: Set<String> = emptySet()
 
@@ -378,7 +442,11 @@ fun MediaGrid(
                             val t = info.offset.y.toFloat()
                             if (l + info.size.width > rect.left && l < rect.right &&
                                 t + info.size.height > rect.top && t < rect.bottom
-                            ) hit += k
+                            ) {
+                                // jenis pilihan: media erase dan biasa tidak bisa tercampur dalam satu drag
+                                if (dragKind == null) dragKind = k in erasedNow
+                                if ((k in erasedNow) == dragKind) hit += k
+                            }
                         }
                         // item di luar layar tetap seperti sebelumnya
                         rectSet = (rectSet - visKeys) + hit
@@ -418,12 +486,13 @@ fun MediaGrid(
                                 }
                                 out
                             }
-                            if (res == 1) {
+                            val allowDays = selection.kindErased != true
+                            if (res == 1 && allowDays) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 val now = selectedNow
                                 val ks = dnow.keysOf(dayA)
                                 selection.keys = if (dnow.state(dayA, now) == 2) now - ks.toSet() else now + ks
-                            } else if (res == null) {
+                            } else if (res == null && allowDays) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 val base = selectedNow
                                 val addMode = dnow.state(dayA, base) != 2
@@ -495,6 +564,7 @@ fun MediaGrid(
                                         rectSet = emptySet()
                                         val first = tileAt(down.position.x, down.position.y)
                                         selectMode = first == null || first !in base
+                                        dragKind = selection.kindErased ?: first?.let { it in erasedNow }
                                         job = scope.launch {
                                             while (true) {
                                                 delay(16)
@@ -570,12 +640,12 @@ fun MediaGrid(
                     )
                 }
         ) {
-            items(
+            itemsIndexed(
                 cells,
-                key = { c -> if (c is HeaderCell) "h" + c.id else (c as TileCell).m.key },
-                span = { c -> if (c is HeaderCell) GridItemSpan(maxLineSpan) else GridItemSpan(1) },
-                contentType = { c -> if (c is HeaderCell) 0 else 1 }
-            ) { c ->
+                key = { _, c -> when (c) { is HeaderCell -> "h" + c.id; is GroupCell -> "g:" + c.id; else -> (c as TileCell).m.key } },
+                span = { _, c -> if (c is HeaderCell) GridItemSpan(maxLineSpan) else GridItemSpan(1) },
+                contentType = { _, c -> when (c) { is HeaderCell -> 0; is GroupCell -> 2; else -> 1 } }
+            ) { idx, c ->
                 if (c is HeaderCell) {
                     val ord = days.ordById[c.id] ?: -1
                     val st = if (selecting && ord >= 0) days.state(ord, selected) else 0
@@ -603,6 +673,7 @@ fun MediaGrid(
                 } else if (c is TileCell) {
                     val m = c.m
                     val sel = m.key in selected
+                    val isErased = m.key in erasedKeys
                     val frame = if (cols == 1) {
                         Modifier.fillMaxWidth().aspectRatio(if (m.ratio > 0f) m.ratio else 1.5f)
                     } else {
@@ -612,6 +683,8 @@ fun MediaGrid(
                     if (coarse) ThumbLite(m, tilePx, frame, selected = sel, loadDelayMs = 140L) else Box(
                         frame.combinedClickable(
                             onClick = { if (selection.active && !showChecks) selection.toggle(m.key) else onOpen(m) },
+                            // media erase dalam kelompok yang terbuka: ketuk dua kali = lipat lagi
+                            onDoubleClick = groupOf[m.key]?.let { gid -> { expanded = expanded - gid } },
                             onLongClick = {
                                 if (!selection.active) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -637,12 +710,32 @@ fun MediaGrid(
                                 tint = Color(0xFFFFC107)
                             )
                         }
-                        if (m.key == markKey && markBlink.value > 0f) {
-                            Box(Modifier.fillMaxSize().border(3.dp, Color.White.copy(alpha = markBlink.value)))
+                        if (isErased) {
+                            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)), Alignment.Center) {
+                                Icon(
+                                    Icons.Default.Delete, null,
+                                    Modifier.size(if (cols > 8) 14.dp else if (cols > 5) 22.dp else 32.dp), tint = EraseColor
+                                )
+                            }
+                        } else if (selKind == true) {
+                            // sedang memilih media erase: media biasa tidak bisa dipilih
+                            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
                         }
+                        if (m.key == markKey && markBlink.value > 0f) MarkBorder(markBlink.value)
                         if (sel) {
                             val bw = if (cols > 12) 1.5.dp else 3.dp
-                            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)).border(bw, Color.White))
+                            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
+                            // outline terluar: sisi yang bersebelahan dengan media terpilih lain tidak digambar
+                            val r = pos.row[idx]
+                            val cc = pos.col[idx]
+                            val upSel = cellSel(pos.index(r - 1, cc))
+                            val downSel = cellSel(pos.index(r + 1, cc))
+                            val leftSel = cellSel(pos.index(r, cc - 1))
+                            val rightSel = cellSel(pos.index(r, cc + 1))
+                            SelectOutline(
+                                if (isErased) RestoreColor else SelectBlue,
+                                !upSel, !downSel, !leftSel, !rightSel, rightSel, downSel, bw, gap
+                            )
                             if (cols <= 12 && !showChecks) {
                                 Icon(
                                     Icons.Default.CheckCircle, null,
@@ -656,6 +749,59 @@ fun MediaGrid(
                             CheckToggle(sel, Modifier.align(Alignment.TopStart), if (cols > 4) 18.dp else 22.dp) {
                                 if (selection.active) selection.toggle(m.key) else selection.start(m.key)
                             }
+                        }
+                    }
+                } else if (c is GroupCell) {
+                    val first = c.members[0]
+                    val groupSel = c.members.all { it.key in selected }
+                    val gframe = if (cols == 1) {
+                        Modifier.fillMaxWidth().aspectRatio(if (first.ratio > 0f) first.ratio else 1.5f)
+                    } else {
+                        Modifier.aspectRatio(1f)
+                    }
+                    fun toggleGroup() {
+                        if (selection.kindErased == false) return // sedang memilih media biasa
+                        val ks = c.members.map { it.key }
+                        selection.active = true
+                        selection.keys = if (groupSel) selection.keys - ks.toSet() else selection.keys + ks
+                    }
+                    Box(
+                        gframe.combinedClickable(
+                            onClick = { if (selection.active && !showChecks) toggleGroup() else expanded = expanded + c.id },
+                            onLongClick = {
+                                if (!selection.active) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    toggleGroup()
+                                }
+                            }
+                        )
+                    ) {
+                        Thumb(first, tilePx, Modifier.fillMaxSize())
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)), Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Default.Delete, null, Modifier.size(if (cols > 6) 12.dp else 18.dp), tint = EraseColor)
+                                Text(
+                                    "+${c.members.size}", color = Color.White, fontWeight = FontWeight.Bold,
+                                    style = if (cols > 6) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                        if (markKey != null && markBlink.value > 0f && c.members.any { it.key == markKey }) MarkBorder(markBlink.value)
+                        if (selKind == false) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
+                        if (groupSel) {
+                            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
+                            val r = pos.row[idx]
+                            val cc = pos.col[idx]
+                            SelectOutline(
+                                RestoreColor,
+                                !cellSel(pos.index(r - 1, cc)), !cellSel(pos.index(r + 1, cc)),
+                                !cellSel(pos.index(r, cc - 1)), !cellSel(pos.index(r, cc + 1)),
+                                cellSel(pos.index(r, cc + 1)), cellSel(pos.index(r + 1, cc)),
+                                if (cols > 12) 1.5.dp else 3.dp, gap
+                            )
+                        }
+                        if (showChecks && cols >= 2 && (checksAlways || selection.active)) {
+                            CheckToggle(groupSel, Modifier.align(Alignment.TopStart), if (cols > 4) 18.dp else 22.dp) { toggleGroup() }
                         }
                     }
                 }
@@ -675,6 +821,66 @@ fun MediaGrid(
             }
         }
     }
+}
+
+/** Posisi (baris, kolom) tiap sel di grid biasa: pembatas tanggal memakai satu baris penuh. */
+internal class GridPos(cells: List<Cell>, cols: Int) {
+    val row = IntArray(cells.size)
+    val col = IntArray(cells.size)
+    private val at = HashMap<Long, Int>()
+    init {
+        var r = 0
+        var c = 0
+        for (i in cells.indices) {
+            if (cells[i] is HeaderCell) {
+                if (c != 0) { r++; c = 0 }
+                row[i] = r
+                r++
+            } else {
+                row[i] = r
+                col[i] = c
+                at[r * 4096L + c] = i
+                c++
+                if (c == cols) { c = 0; r++ }
+            }
+        }
+    }
+    fun index(r: Int, c: Int): Int = at[r * 4096L + c] ?: -1
+}
+
+/**
+ * Outline terluar media terpilih. Hanya sisi yang tidak bersebelahan dengan media terpilih lain yang digambar,
+ * dan garisnya dipanjangkan melewati celah ke tetangga terpilih, jadi kumpulan media yang menyatu punya satu outline.
+ */
+@Composable
+private fun SelectOutline(
+    color: Color, top: Boolean, bottom: Boolean, left: Boolean, right: Boolean,
+    extendRight: Boolean, extendDown: Boolean, width: Dp, gap: Dp
+) {
+    Canvas(Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val t = width.toPx()
+        val g = gap.toPx()
+        val wx = w + if (extendRight) g else 0f
+        val hx = h + if (extendDown) g else 0f
+        if (top) drawRect(color, Offset(0f, 0f), Size(wx, t))
+        if (bottom) drawRect(color, Offset(0f, h - t), Size(wx, t))
+        if (left) drawRect(color, Offset(0f, 0f), Size(t, hx))
+        if (right) drawRect(color, Offset(w - t, 0f), Size(t, hx))
+    }
+}
+
+/** Border putih berkedip penanda media yang dituju / terakhir dilihat: putih penuh dengan tepi gelap supaya jelas di foto terang. */
+@Composable
+private fun MarkBorder(alpha: Float) {
+    val a = (alpha * 1.5f).coerceAtMost(1f)
+    Box(
+        Modifier.fillMaxSize()
+            .border(5.dp, Color.Black.copy(alpha = 0.5f * a))
+            .padding(1.dp)
+            .border(3.dp, Color.White.copy(alpha = a))
+    )
 }
 
 /** Ceklis bulat di pojok media. Area ketuknya lebih besar dari gambarnya ([iconSize] + 16dp). */
@@ -802,7 +1008,7 @@ fun SwipeButton(onClick: () -> Unit) {
 /** Tombol Select: ketuk = masuk / keluar mode select, tahan = pilih semua. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SelectButton(selection: SelectionState, items: List<Media>) {
+fun SelectButton(selection: SelectionState, items: List<Media>, erasedKeys: Set<String> = emptySet()) {
     val haptic = LocalHapticFeedback.current
     val pick = LocalPick.current
     Box(
@@ -813,7 +1019,9 @@ fun SelectButton(selection: SelectionState, items: List<Media>) {
                 if (pick == null) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     selection.active = true
-                    selection.keys = items.mapTo(HashSet()) { it.key }
+                    // pilih semua sejenis dengan pilihan yang ada (kosong = media biasa); media erase tidak ikut tercampur
+                    val wantErased = selection.kindErased ?: false
+                    selection.keys = items.filter { (it.key in erasedKeys) == wantErased }.mapTo(HashSet()) { it.key }
                 }
             }
         ),
@@ -840,11 +1048,20 @@ fun SelectionActions(
     favs: Set<String> = emptySet(),
     onFav: ((List<Media>) -> Unit)? = null,
     restore: Boolean = false,
-    onDeleteForever: ((List<Media>) -> Unit)? = null
+    onDeleteForever: ((List<Media>) -> Unit)? = null,
+    /** Aksi restore untuk pilihan media erase di galeri (tombol sampah berubah jadi restore hijau). */
+    onRestore: ((List<Media>) -> Unit)? = null
 ) {
     if (LocalPick.current != null) return // mode pilih untuk app lain: tanpa erase / salin / potong / favorit
     val chosen = remember(items, selection.keys) { items.filter { it.key in selection.keys } }
     val none = chosen.isEmpty()
+    // pilihan media erase di galeri: hanya restore
+    if (selection.kindErased == true && onRestore != null) {
+        IconButton(onClick = { onRestore(chosen); selection.exit() }, enabled = !none) {
+            Icon(Icons.Default.Replay, "Restore", tint = if (none) LocalContentColor.current.copy(alpha = 0.38f) else RestoreColor)
+        }
+        return
+    }
     if (onFav != null) {
         val allFav = !none && chosen.all { it.key in favs }
         IconButton(onClick = { onFav(chosen); selection.exit() }, enabled = !none) {
@@ -957,7 +1174,12 @@ fun MediaTab(
     separators: Boolean = true,
     onSeparators: (Boolean) -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState(),
-    selection: SelectionState = remember { SelectionState() }
+    selection: SelectionState = remember { SelectionState() },
+    /** Media erase yang ikut ada di [items] (kosong = disembunyikan). */
+    erasedKeys: Set<String> = emptySet(),
+    onRestore: ((List<Media>) -> Unit)? = null,
+    showErased: Boolean = false,
+    onShowErased: ((Boolean) -> Unit)? = null
 ) {
     SelectionPrune(selection, items)
     val scope = rememberCoroutineScope()
@@ -969,10 +1191,10 @@ fun MediaTab(
     Column(Modifier.fillMaxSize()) {
         ScreenBar(
             if (selection.active) "${selection.keys.size} dipilih" else title,
-            "${items.size} • ${sizeText(items.sumOf { it.size })}"
+            countText(items, erasedKeys)
         ) {
-            if (selection.active) SelectionActions(selection, sorted, onErase, onClip, favs, onFav) else SwipeButton(onSwipe)
-            SelectButton(selection, sorted)
+            if (selection.active) SelectionActions(selection, sorted, onErase, onClip, favs, onFav, onRestore = onRestore) else SwipeButton(onSwipe)
+            SelectButton(selection, sorted, erasedKeys)
             SortMenuButton(GallerySorts, sort, { it.label }) {
                 if (it != sort) { sort = it; store.mediaSort = it.name; resetGridTop(gridState, scope) }
             }
@@ -985,6 +1207,13 @@ fun MediaTab(
                         leadingIcon = { Checkbox(checked = separators, onCheckedChange = null, enabled = sort.isByDate()) },
                         onClick = { onSeparators(!separators); menu = false }
                     )
+                    if (onShowErased != null) {
+                        DropdownMenuItem(
+                            text = { Text("Tampilkan media erase") },
+                            leadingIcon = { Checkbox(checked = showErased, onCheckedChange = null) },
+                            onClick = { onShowErased(!showErased); menu = false }
+                        )
+                    }
                 }
             }
         }
@@ -995,10 +1224,17 @@ fun MediaTab(
             key(sort) {
                 MediaGrid(sorted, headers = separators && sort.isByDate(), showSize = sort.isBySize(), colsF = colsF,
                     onOpen = { m -> onOpen(sorted, m) }, selection = selection,
-                    modifier = Modifier.weight(1f).fillMaxWidth(), favs = favs, state = gridState, bySize = sort.isBySize())
+                    modifier = Modifier.weight(1f).fillMaxWidth(), favs = favs, state = gridState, bySize = sort.isBySize(),
+                    erasedKeys = erasedKeys)
             }
         }
     }
+}
+
+/** Jumlah dan ukuran media biasa (media erase yang ikut tampil tidak dihitung). */
+private fun countText(items: List<Media>, erasedKeys: Set<String>): String {
+    val live = if (erasedKeys.isEmpty()) items else items.filter { it.key !in erasedKeys }
+    return "${live.size} • ${sizeText(live.sumOf { it.size })}"
 }
 
 data class AlbumInfo(val name: String, val cover: Media, val count: Int, val size: Long)
@@ -1124,7 +1360,11 @@ fun AlbumDetail(
     favs: Set<String>,
     onFav: (List<Media>) -> Unit,
     gridState: LazyGridState = rememberLazyGridState(),
-    selection: SelectionState = remember { SelectionState() }
+    selection: SelectionState = remember { SelectionState() },
+    erasedKeys: Set<String> = emptySet(),
+    onRestore: ((List<Media>) -> Unit)? = null,
+    showErased: Boolean = false,
+    onShowErased: ((Boolean) -> Unit)? = null
 ) {
     SelectionPrune(selection, items)
     val scope = rememberCoroutineScope()
@@ -1138,17 +1378,17 @@ fun AlbumDetail(
     Column(Modifier.fillMaxSize()) {
         ScreenBar(
             if (selection.active) "${selection.keys.size} dipilih" else name,
-            "${items.size} • ${sizeText(items.sumOf { it.size })}", onBack
+            countText(items, erasedKeys), onBack
         ) {
             if (selection.active) {
-                SelectionActions(selection, items, onErase, onClip, favs, onFav)
+                SelectionActions(selection, items, onErase, onClip, favs, onFav, onRestore = onRestore)
             } else {
                 if (clipboard != null) {
                     IconButton(onClick = onPaste) { Icon(Icons.Default.ContentPaste, "Tempel di sini") }
                 }
                 SwipeButton(onSwipe)
             }
-            SelectButton(selection, sorted)
+            SelectButton(selection, sorted, erasedKeys)
             SortMenuButton(Sort.entries, sort, { it.label }) {
                 if (it != sort) { sort = it; store.albumSort = it.name; resetGridTop(gridState, scope) }
             }
@@ -1161,6 +1401,13 @@ fun AlbumDetail(
                         leadingIcon = { Checkbox(checked = separators, onCheckedChange = null, enabled = dateSort) },
                         onClick = { separators = !separators; store.albumSeparators = separators }
                     )
+                    if (onShowErased != null) {
+                        DropdownMenuItem(
+                            text = { Text("Tampilkan media erase") },
+                            leadingIcon = { Checkbox(checked = showErased, onCheckedChange = null) },
+                            onClick = { onShowErased(!showErased); menu = false }
+                        )
+                    }
                 }
             }
         }
@@ -1172,7 +1419,8 @@ fun AlbumDetail(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 favs = favs,
                 state = gridState,
-                bySize = bySize
+                bySize = bySize,
+                erasedKeys = erasedKeys
             )
         }
     }

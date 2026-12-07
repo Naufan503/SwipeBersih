@@ -116,6 +116,8 @@ fun App() {
     var tab by remember { mutableStateOf(if (restoreAlbumTab) HomeTab.ALBUM else HomeTab.MEDIA) }
     var filter by remember { mutableStateOf(MediaFilter.ALL) }
     var mediaSep by remember { mutableStateOf(store.mediaSeparators) }
+    // Tampilkan media erase di galeri (gelap + ikon erase); diatur dari menu titik tiga
+    var showErased by remember { mutableStateOf(store.showErased) }
     // Posisi scroll disimpan di sini supaya tidak hilang saat viewer / swipe dibuka lalu ditutup
     val gridStates = remember { mutableMapOf<String, LazyGridState>() }
     fun gridState(key: String): LazyGridState = gridStates.getOrPut(key) { LazyGridState(0, 0) }
@@ -366,7 +368,7 @@ fun App() {
             onPage = { LastViewed.report(it) },
             onLocate = { m, toFolder ->
                 // Media yang sedang di Erase disembunyikan dari galeri: yang dikedipkan media terdekat menurut tanggal
-                val hidden = m.key in erased
+                val hidden = m.key in erased && !showErased
                 val mark = if (!hidden) m.key else media
                     .filter { it.key !in erased && (!toFolder || it.folder == m.folder) }
                     .minByOrNull { abs(it.date - m.date) }?.key
@@ -393,6 +395,8 @@ fun App() {
     // Item yang ditandai erase disembunyikan dari galeri (ada di tab Erase)
     val visible = remember(media, erased) { media.filter { it.key !in erased } }
     val sortedAll = remember(visible) { visible.sortedByDescending { it.date } }
+    // Semua media termasuk yang ditandai erase (hanya dihitung saat "tampilkan media erase" aktif)
+    val withErased = remember(media, showErased) { if (showErased) media.sortedByDescending { it.date } else emptyList() }
     val photos = remember(sortedAll) { sortedAll.filter { !it.isVideo } }
     val videos = remember(sortedAll) { sortedAll.filter { it.isVideo } }
     // Favorit dan Album mengikuti tombol Video / Foto di bar bawah: Video saja = hanya video, Foto saja = hanya foto,
@@ -441,18 +445,24 @@ fun App() {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
                 HomeTab.MEDIA -> {
-                    val list = when (filter) {
+                    val list = if (showErased && !usePartial) {
+                        if (filter == MediaFilter.ALL) withErased else withErased.filter { filter.accepts(it) }
+                    } else when (filter) {
                         MediaFilter.ALL -> if (usePartial) pRecent else sortedAll
                         MediaFilter.PHOTO -> photos
                         MediaFilter.VIDEO -> videos
                     }
                     MediaTab(
                         filter.title, list, colsF, store,
-                        onOpen = { l, m -> viewer = ViewerReq(l, m.key) },
+                        onOpen = { l, m -> viewer = ViewerReq(l, m.key, restore = m.key in erased) },
                         onSwipe = { swipe = SwipeReq(filter.swipeKind, null) },
                         favs = favs, onFav = { l -> toggleFav(l) },
                         onErase = { l -> eraseMany(l) },
                         onClip = { l, cut -> clipMany(l, cut) },
+                        erasedKeys = if (showErased && !usePartial) erased else emptySet(),
+                        onRestore = { l -> update(erased - l.mapTo(HashSet()) { it.key }, kept) },
+                        showErased = showErased,
+                        onShowErased = { showErased = it; store.showErased = it },
                         separators = mediaSep,
                         onSeparators = { mediaSep = it; store.mediaSeparators = it },
                         gridState = gridState("media:" + filter.name),
@@ -480,6 +490,7 @@ fun App() {
                     val name = album
                     val inAlbum = if (name == null) emptyList()
                     else if (usePartial && partial?.folder == name) pFolder.filter { filter.accepts(it) }
+                    else if (showErased) media.filter { it.folder == name && filter.accepts(it) }
                     else visible.filter { it.folder == name && filter.accepts(it) }
                     if (name == null) {
                         AlbumList(
@@ -498,8 +509,12 @@ fun App() {
                         AlbumDetail(
                             name = name, items = inAlbum, store = store, colsF = colsF, clipboard = clipboard,
                             onBack = { album = null },
-                            onOpen = { list, m -> viewer = ViewerReq(list, m.key) },
+                            onOpen = { list, m -> viewer = ViewerReq(list, m.key, restore = m.key in erased) },
                             onSwipe = { swipe = SwipeReq(filter.swipeKind, null, name) },
+                            erasedKeys = if (showErased && !usePartial) erased else emptySet(),
+                            onRestore = { l -> update(erased - l.mapTo(HashSet()) { it.key }, kept) },
+                            showErased = showErased,
+                            onShowErased = { showErased = it; store.showErased = it },
                             favs = favs, onFav = { l -> toggleFav(l) },
                             onPaste = { paste(name) },
                             onErase = { list -> eraseMany(list) },

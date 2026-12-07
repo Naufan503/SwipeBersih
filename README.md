@@ -319,6 +319,15 @@ mini dibuat paling akhir. Tanpa snapshot (peluncuran pertama) dipakai query keci
 album yang sedang dibuka atau tab Album (daftar album); selain itu app membuka Foto & Video. Waktu tiap tahap bisa
 dilihat di logcat dengan filter tag `PilahStart`.
 
+## Media erase di galeri
+
+Menu titik tiga (Foto & Video dan isi folder) punya "Tampilkan media erase". Saat aktif, media yang
+ditandai erase tetap tampil gelap dengan ikon erase; yang berdekatan dilipat jadi satu tile "+N"
+(ketuk = buka, ketuk dua kali pada tile terbuka = lipat lagi). Ketuk media erase membuka preview
+mode restore. Pilihan (select) tidak bisa mencampur media erase dengan media biasa; pilihan media
+erase memakai outline hijau dan tombol restore, pilihan biasa outline biru. Grid rapat (kolom sangat
+banyak) tetap menyembunyikan media erase.
+
 ## Tanda tangan APK
 
 Kunci tanda tangan tidak ada di repo. Build GitHub memakainya dari Secrets
