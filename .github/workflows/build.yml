@@ -9,8 +9,21 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
+      # Kunci tanda tangan dari GitHub Secrets (tidak ada di repo). Tanpa secret = kunci debug bawaan.
+      - name: Siapkan kunci tanda tangan
+        env:
+          KS: ${{ secrets.PILAH_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/pilah.jks"
+            echo "PILAH_KEYSTORE=$RUNNER_TEMP/pilah.jks" >> "$GITHUB_ENV"
+          fi
       - run: gradle assembleDebug
+        env:
+          PILAH_KEYSTORE_PASSWORD: ${{ secrets.PILAH_KEYSTORE_PASSWORD }}
+          PILAH_KEY_ALIAS: ${{ secrets.PILAH_KEY_ALIAS }}
+          PILAH_KEY_PASSWORD: ${{ secrets.PILAH_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
         with:
-          name: SwipeBersih-apk
+          name: Pilah-apk
           path: app/build/outputs/apk/debug/app-debug.apk
