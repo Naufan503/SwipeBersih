@@ -302,8 +302,18 @@ Folder `app/src/main/java/com/swipebersih/app/`
 | `TrashScreen.kt` | Tab Erase (EraseTab): grid seperti tab utama, restore, hapus permanen, urutan |
 | `FileOps.kt` | Salin, pindah, bagikan |
 | `Info.kt` | Info media (EXIF, resolusi, durasi) |
+| `AlbumCache.kt` | Cache ringkasan album di disk, supaya tab Album langsung tampil saat cold start |
 
 </details>
+
+## Cold start
+
+App tidak memuat semua media sebelum tampil. Urutannya: (1) query kecil: 150 media
+terbaru, favorit, dan isi folder terakhir, layar langsung tampil; (2) daftar album
+dari cache sesi sebelumnya; (3) setelah layar tampil, seluruh media dimuat di
+latar belakang lalu menggantikan daftar sebagian; (4) thumbnail mini dibuat paling
+akhir. Yang disimpan untuk sesi berikutnya hanya folder album yang sedang dibuka;
+selain itu app membuka tampilan default Foto & Video.
 
 ## Status
 

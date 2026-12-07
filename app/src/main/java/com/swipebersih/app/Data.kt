@@ -1,8 +1,10 @@
 package com.swipebersih.app
 
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.provider.MediaStore
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -46,69 +48,123 @@ enum class Sort(val label: String) {
     NEWEST("Terbaru"), OLDEST("Terlama"), NAME("Nama"), LARGEST("Terbesar"), SMALLEST("Terkecil")
 }
 
-fun loadMedia(context: Context): List<Media> {
-    val result = mutableListOf<Media>()
-    fun query(base: Uri, isVideo: Boolean) {
-        val basic = arrayOf(
-            MediaStore.MediaColumns._ID,
-            MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
-            MediaStore.MediaColumns.DATE_TAKEN,
-            MediaStore.MediaColumns.DATE_ADDED,
-            MediaStore.MediaColumns.SIZE
-        )
-        val extra = mutableListOf(
-            MediaStore.MediaColumns.DISPLAY_NAME,
-            MediaStore.MediaColumns.RELATIVE_PATH,
-            MediaStore.MediaColumns.MIME_TYPE,
-            MediaStore.MediaColumns.WIDTH,
-            MediaStore.MediaColumns.HEIGHT,
-            MediaStore.MediaColumns.ORIENTATION
-        )
-        if (isVideo) extra += MediaStore.MediaColumns.DURATION
+/** Jumlah media terbaru yang dimuat lebih dulu saat app baru dibuka (cukup untuk beberapa layar grid). */
+const val QuickCount = 150
 
-        // Jika kolom tambahan tidak didukung di perangkat, ulangi dengan kolom dasar saja
-        fun read(full: Boolean): List<Media>? = try {
-            val projection = if (full) basic + extra else basic
-            val out = mutableListOf<Media>()
-            context.contentResolver.query(base, projection, null, null, null)?.use { c ->
-                while (c.moveToNext()) {
-                    val taken = c.getLong(2)
-                    var name = ""
-                    var rel = ""
-                    var mime = ""
-                    var w = 0
-                    var h = 0
-                    var dur = 0L
-                    if (full) {
-                        name = c.getString(5) ?: ""
-                        rel = c.getString(6) ?: ""
-                        mime = c.getString(7) ?: ""
-                        w = c.getInt(8)
-                        h = c.getInt(9)
-                        val orientation = c.getInt(10)
-                        if (orientation == 90 || orientation == 270) { val t = w; w = h; h = t }
-                        if (isVideo) dur = c.getLong(11)
-                    }
-                    out += Media(
-                        uri = ContentUris.withAppendedId(base, c.getLong(0)),
-                        isVideo = isVideo,
-                        folder = c.getString(1) ?: "Lainnya",
-                        date = if (taken > 0) taken else c.getLong(3) * 1000,
-                        size = c.getLong(4),
-                        name = name, relPath = rel, mime = mime,
-                        durationMs = dur, width = w, height = h
-                    )
-                }
-            }
-            out
-        } catch (e: Exception) {
-            null
-        }
-        result += read(true) ?: read(false) ?: emptyList()
+private val imagesUri: Uri get() = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+private val videosUri: Uri get() = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+
+/**
+ * Satu query ke MediaStore. [limit] <= 0 = tanpa batas. Jika kolom tambahan tidak didukung di perangkat,
+ * diulang dengan kolom dasar saja.
+ */
+private fun queryMedia(
+    context: Context, base: Uri, isVideo: Boolean,
+    selection: String? = null, args: Array<String>? = null,
+    sortOrder: String? = null, limit: Int = 0
+): List<Media> {
+    val basic = arrayOf(
+        MediaStore.MediaColumns._ID,
+        MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+        MediaStore.MediaColumns.DATE_TAKEN,
+        MediaStore.MediaColumns.DATE_ADDED,
+        MediaStore.MediaColumns.SIZE
+    )
+    val extra = mutableListOf(
+        MediaStore.MediaColumns.DISPLAY_NAME,
+        MediaStore.MediaColumns.RELATIVE_PATH,
+        MediaStore.MediaColumns.MIME_TYPE,
+        MediaStore.MediaColumns.WIDTH,
+        MediaStore.MediaColumns.HEIGHT,
+        MediaStore.MediaColumns.ORIENTATION
+    )
+    if (isVideo) extra += MediaStore.MediaColumns.DURATION
+
+    val bundle = Bundle().apply {
+        if (selection != null) putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+        if (args != null) putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
+        if (sortOrder != null) putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, sortOrder)
+        if (limit > 0) putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
     }
-    query(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), false)
-    query(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), true)
-    return result
+
+    fun read(full: Boolean): List<Media>? = try {
+        val projection = if (full) basic + extra else basic
+        val out = ArrayList<Media>()
+        context.contentResolver.query(base, projection, bundle, null)?.use { c ->
+            while (c.moveToNext()) {
+                val taken = c.getLong(2)
+                var name = ""
+                var rel = ""
+                var mime = ""
+                var w = 0
+                var h = 0
+                var dur = 0L
+                if (full) {
+                    name = c.getString(5) ?: ""
+                    rel = c.getString(6) ?: ""
+                    mime = c.getString(7) ?: ""
+                    w = c.getInt(8)
+                    h = c.getInt(9)
+                    val orientation = c.getInt(10)
+                    if (orientation == 90 || orientation == 270) { val t = w; w = h; h = t }
+                    if (isVideo) dur = c.getLong(11)
+                }
+                out += Media(
+                    uri = ContentUris.withAppendedId(base, c.getLong(0)),
+                    isVideo = isVideo,
+                    folder = c.getString(1) ?: "Lainnya",
+                    date = if (taken > 0) taken else c.getLong(3) * 1000,
+                    size = c.getLong(4),
+                    name = name, relPath = rel, mime = mime,
+                    durationMs = dur, width = w, height = h
+                )
+            }
+        }
+        out
+    } catch (e: Exception) {
+        null
+    }
+    return read(true) ?: read(false) ?: emptyList()
+}
+
+/** Muat SEMUA media (berat untuk puluhan ribu file; jalankan di latar belakang). */
+fun loadMedia(context: Context): List<Media> =
+    queryMedia(context, imagesUri, false) + queryMedia(context, videosUri, true)
+
+/**
+ * Muat cepat untuk tampilan pertama (cold start): hanya [count] media terbaru (tampilan default),
+ * [count] terbaru di [folder] (folder terakhir dibuka, jika ada), dan semua yang ada di [favKeys].
+ * Hasilnya sebagian saja; daftar lengkap menyusul lewat [loadMedia].
+ */
+fun loadMediaQuick(context: Context, count: Int, folder: String?, favKeys: Set<String>): List<Media> {
+    val out = LinkedHashMap<String, Media>()
+    val order = "${MediaStore.MediaColumns.DATE_TAKEN} DESC"
+
+    fun newest(selection: String?, args: Array<String>?) {
+        val merged = queryMedia(context, imagesUri, false, selection, args, order, count) +
+            queryMedia(context, videosUri, true, selection, args, order, count)
+        for (m in merged.sortedByDescending { it.date }.take(count)) out.putIfAbsent(m.key, m)
+    }
+    newest(null, null)
+    if (folder != null) newest("${MediaStore.MediaColumns.BUCKET_DISPLAY_NAME} = ?", arrayOf(folder))
+
+    if (favKeys.isNotEmpty()) {
+        val imageIds = ArrayList<Long>()
+        val videoIds = ArrayList<Long>()
+        for (k in favKeys) {
+            val id = runCatching { ContentUris.parseId(Uri.parse(k)) }.getOrNull() ?: continue
+            if (k.contains("/video/")) videoIds += id else imageIds += id
+        }
+        fun byIds(base: Uri, isVideo: Boolean, ids: List<Long>) {
+            for (chunk in ids.chunked(400)) { // id numerik saja: aman dirangkai langsung
+                val sel = "${MediaStore.MediaColumns._ID} IN (${chunk.joinToString(",")})"
+                for (m in queryMedia(context, base, isVideo, sel)) out.putIfAbsent(m.key, m)
+            }
+        }
+        byIds(imagesUri, false, imageIds)
+        byIds(videosUri, true, videoIds)
+    }
+    return out.values.toList()
 }
 
 private val locale = Locale("id", "ID")
@@ -236,6 +292,11 @@ class Store(context: Context) {
     var albumListSort: String
         get() = prefs.getString("albumListSort", "NEWEST") ?: "NEWEST"
         set(v) { prefs.edit().putString("albumListSort", v).apply() }
+
+    /** Folder album yang sedang dibuka saat app ditutup; null = tampilan default (Foto & Video). Dipakai pulih saat cold start. */
+    var lastFolder: String?
+        get() = prefs.getString("lastFolder", null)
+        set(v) { prefs.edit().apply { if (v == null) remove("lastFolder") else putString("lastFolder", v) }.apply() }
 
     var albumSeparators: Boolean
         get() = prefs.getBoolean("albumSep", false)

@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -69,6 +70,8 @@ fun App() {
     val scope = rememberCoroutineScope()
 
     var all by remember { mutableStateOf<List<Media>?>(null) }
+    // false = baru sebagian (cold start: media terbaru + favorit + folder terakhir); true = seluruh MediaStore sudah dimuat
+    var fullLoaded by remember { mutableStateOf(false) }
     var erased by remember { mutableStateOf(store.erased()) }
     var kept by remember { mutableStateOf(store.kept()) }
     // kapan tiap media ditandai erase (pengurutan di tab Erase); entri lama sebelum fitur ini tidak punya waktu
@@ -98,13 +101,16 @@ fun App() {
     var favs by remember { mutableStateOf(store.favs()) }
     var albumSort by remember { mutableStateOf(runCatching { AlbumSort.valueOf(store.albumListSort) }.getOrDefault(AlbumSort.NEWEST)) }
     val albumColsF = remember { mutableFloatStateOf(4f) }
-    var tab by remember { mutableStateOf(HomeTab.MEDIA) }
+    // Sesi terakhir: kalau app ditutup saat berada di dalam sebuah folder album, buka lagi folder itu.
+    // Selain itu (Foto & Video, Favorit, daftar Album, Erase) = tampilan default Foto & Video. Mode pilih selalu default.
+    val restoreFolder = remember { if (pick == null) store.lastFolder else null }
+    var tab by remember { mutableStateOf(if (restoreFolder != null) HomeTab.ALBUM else HomeTab.MEDIA) }
     var filter by remember { mutableStateOf(MediaFilter.ALL) }
     var mediaSep by remember { mutableStateOf(store.mediaSeparators) }
     // Posisi scroll disimpan di sini supaya tidak hilang saat viewer / swipe dibuka lalu ditutup
     val gridStates = remember { mutableMapOf<String, LazyGridState>() }
     fun gridState(key: String): LazyGridState = gridStates.getOrPut(key) { LazyGridState(0, 0) }
-    var album by remember { mutableStateOf<String?>(null) }
+    var album by remember { mutableStateOf<String?>(restoreFolder) }
     var viewer by remember { mutableStateOf<ViewerReq?>(null) }
     var swipe by remember { mutableStateOf<SwipeReq?>(null) }
     var clipboard by remember { mutableStateOf<Clip?>(null) }
@@ -145,10 +151,38 @@ fun App() {
     }
 
     fun reload() {
-        scope.launch { all = withContext(Dispatchers.IO) { loadMedia(context) } }
+        scope.launch { all = withContext(Dispatchers.IO) { loadMedia(context) }; fullLoaded = true }
     }
-    // Muat ulang saat app dibuka lagi (ada foto baru / terhapus di luar app)
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { reload() }
+    // Muat ulang saat app dibuka lagi (ada foto baru / terhapus di luar app).
+    // Saat cold start dilewati: pemuatan bertahap di bawah yang mengurusnya.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (fullLoaded) reload() }
+
+    // Cold start bertahap:
+    // 1) query kecil (beberapa ratus baris) -> layar langsung tampil dengan thumbnail yang siap di-scroll
+    // 2) setelah layar pertama tergambar, baru seluruh media dimuat di latar belakang dan menggantikan daftar sebagian
+    LaunchedEffect(Unit) {
+        val quick = withContext(Dispatchers.IO) { loadMediaQuick(context, QuickCount, restoreFolder, store.favs()) }
+        if (quick.isNotEmpty()) {
+            all = quick
+            // beri waktu layar pertama tergambar sebelum pekerjaan berat dimulai
+            withFrameNanos { }
+            withFrameNanos { }
+            delay(250)
+        }
+        val full = withContext(Dispatchers.IO) { loadMedia(context) }
+        // Folder terakhir sudah tidak ada / kosong: arahkan ke tampilan default
+        if (restoreFolder != null && full.none { it.folder == restoreFolder && it.key !in erased }) {
+            album = null
+            tab = HomeTab.MEDIA
+        }
+        all = full
+        fullLoaded = true
+    }
+
+    // Catat posisi untuk sesi berikutnya: hanya folder album yang terbuka (null = default)
+    LaunchedEffect(tab, album) {
+        if (pick == null) store.lastFolder = if (tab == HomeTab.ALBUM) album else null
+    }
 
     fun update(newErased: Set<String>, newKept: Set<String>) {
         val now = System.currentTimeMillis()
@@ -217,7 +251,12 @@ fun App() {
     }
     val existing = remember(media) { media.mapTo(HashSet()) { it.key } as Set<String> }
     // Thumbnail mini untuk grid rapat dibuat/dilanjutkan di latar belakang
-    LaunchedEffect(media) { ThumbSheets.sync(context, all ?: media) }
+    // Ditunda sampai daftar lengkap ada dan layar sudah tenang, supaya tidak bersaing dengan thumbnail layar pertama
+    LaunchedEffect(media, fullLoaded) {
+        if (!fullLoaded) return@LaunchedEffect
+        delay(1000)
+        ThumbSheets.sync(context, all ?: media)
+    }
 
     fun paste(folder: String) {
         val c = clipboard ?: return
@@ -322,10 +361,16 @@ fun App() {
     val videos = remember(sortedAll) { sortedAll.filter { it.isVideo } }
     // Favorit dan Album mengikuti tombol Video / Foto di bar bawah: Video saja = hanya video, Foto saja = hanya foto,
     // tidak aktif (semua) = tampil semua
-    val albums = remember(visible, filter) {
-        visible.filter { filter.accepts(it) }.groupBy { it.folder }
+    // Sebelum daftar lengkap siap, daftar album diambil dari cache sesi sebelumnya (jumlah media di daftar sebagian belum benar)
+    val cachedAlbums = remember { if (pick == null) AlbumCache.load(context) else null }
+    val albums = remember(visible, filter, fullLoaded) {
+        if (!fullLoaded && filter == MediaFilter.ALL && cachedAlbums != null) cachedAlbums
+        else visible.filter { filter.accepts(it) }.groupBy { it.folder }
             .map { (name, list) -> AlbumInfo(name, list.maxByOrNull { it.date }!!, list.size, list.sumOf { it.size }) }
             .sortedByDescending { it.cover.date }
+    }
+    LaunchedEffect(albums, fullLoaded, filter) {
+        if (fullLoaded && filter == MediaFilter.ALL && pick == null) withContext(Dispatchers.IO) { AlbumCache.save(context, albums) }
     }
 
     BackHandler(enabled = tab == HomeTab.ALBUM && album != null) { album = null }
@@ -382,7 +427,8 @@ fun App() {
                             gridState = gridState("albums:" + filter.name)
                         )
                     } else if (inAlbum.isEmpty()) {
-                        LaunchedEffect(Unit) { album = null }
+                        if (fullLoaded) LaunchedEffect(Unit) { album = null }
+                        else Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
                     } else {
                         AlbumDetail(
                             name = name, items = inAlbum, store = store, colsF = colsF, clipboard = clipboard,
