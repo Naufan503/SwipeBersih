@@ -303,6 +303,7 @@ Folder `app/src/main/java/com/swipebersih/app/`
 | `FileOps.kt` | Salin, pindah, bagikan |
 | `Info.kt` | Info media (EXIF, resolusi, durasi) |
 | `AlbumCache.kt` | Cache ringkasan album di disk, supaya tab Album langsung tampil saat cold start |
+| `LocateIcons.kt` | Ikon tombol "cari media" di viewer (media + 1 panah / 2 panah) |
 | `StartSnapshot.kt` | Snapshot layar pertama di disk + log waktu start (`PilahStart`) |
 
 </details>

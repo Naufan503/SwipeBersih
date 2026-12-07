@@ -124,6 +124,11 @@ fun FullViewer(
     /** Dipanggil tiap halaman berhenti di satu media (termasuk halaman awal): dipakai penanda foto terakhir dilihat. */
     onPage: (String) -> Unit = {},
     /**
+     * Tombol "cari media" di bar atas: tutup viewer lalu arahkan grid ke media ini (4 kolom, border berkedip).
+     * Argumen kedua: false = tetap di Semua media, true = pindah ke folder tempat media berada.
+     */
+    onLocate: (Media, Boolean) -> Unit = { _, _ -> },
+    /**
      * Dibuka dari tab Erase: yang tampil justru media yang sudah ditandai erase, tombol sampah menjadi tombol
      * restore hijau (media hilang dari daftar ini saat direstore), dan Undo menandai erase lagi.
      */
@@ -371,6 +376,12 @@ fun FullViewer(
                             Text(dateTimeText(current.date), color = Color.White.copy(alpha = 0.7f),
                                 style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
+                    }
+                    IconButton(onClick = { current?.let { onLocate(it, false) } }, enabled = current != null) {
+                        Icon(LocateAllIcon, "Cari di Semua media", tint = Color.White)
+                    }
+                    IconButton(onClick = { current?.let { onLocate(it, true) } }, enabled = current != null) {
+                        Icon(LocateFolderIcon, "Cari di folder", tint = Color.White)
                     }
                     if (current?.mayHaveAlpha == true) {
                         IconButton(onClick = {

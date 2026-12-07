@@ -33,6 +33,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -363,6 +364,19 @@ fun App() {
             snapshot = v.list, startKey = v.startKey, existing = existing, erased = erased, store = store,
             onClose = { LastViewed.commit(); viewer = null },
             onPage = { LastViewed.report(it) },
+            onLocate = { m, toFolder ->
+                // Media yang sedang di Erase disembunyikan dari galeri: yang dikedipkan media terdekat menurut tanggal
+                val hidden = m.key in erased
+                val mark = if (!hidden) m.key else media
+                    .filter { it.key !in erased && (!toFolder || it.folder == m.folder) }
+                    .minByOrNull { abs(it.date - m.date) }?.key
+                LastViewed.mark(mark)
+                if (!filter.accepts(m)) filter = MediaFilter.ALL
+                colsF.floatValue = 4f
+                if (toFolder) { tab = HomeTab.ALBUM; album = m.folder } else { tab = HomeTab.MEDIA }
+                viewer = null
+                if (hidden) toast("Media ini ada di Erase, tidak tampil di galeri. Ditunjukkan posisi terdekat")
+            },
             restoreMode = v.restore,
             onErase = { m -> update(erased + m.key, kept - m.key) },
             onRestore = { k -> update(erased - k, kept) },

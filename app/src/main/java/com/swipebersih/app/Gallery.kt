@@ -97,6 +97,8 @@ internal object LastViewed {
     /** Dipanggil saat viewer ditutup: foto terakhir yang tampil jadi penanda untuk grid berikutnya. */
     fun commit() { pending = latest; latest = null }
     fun take(): String? { val k = pending; pending = null; return k }
+    /** Tandai langsung media yang akan dikedipkan di grid berikutnya (tombol "cari media" di viewer). */
+    fun mark(key: String?) { pending = key; latest = null }
     fun clear() { pending = null; latest = null }
 }
 
