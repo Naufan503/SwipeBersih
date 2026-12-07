@@ -303,6 +303,8 @@ private fun drawMarkerBlink(nc: android.graphics.Canvas, p: MarkPaints, tx: Floa
 @Composable
 internal fun CoarseGrid(
     cells: List<Cell>,
+    /** Set lembar thumbnail: urut tanggal = [ThumbSheets.date], urut ukuran = [ThumbSheets.size]. */
+    sheets: SheetSet,
     cols: Int,
     colsF: MutableFloatState,
     gridState: LazyGridState,
@@ -356,8 +358,8 @@ internal fun CoarseGrid(
     val selected = selection.keys
     val selectedNow by rememberUpdatedState(selected)
 
-    val slots = remember(cells, ThumbSheets.indexVer) {
-        IntArray(cells.size) { i -> (cells[i] as? TileCell)?.let { ThumbSheets.slotOf(it.m) } ?: -2 }
+    val slots = remember(cells, sheets, sheets.indexVer) {
+        IntArray(cells.size) { i -> (cells[i] as? TileCell)?.let { sheets.slotOf(it.m) } ?: -2 }
     }
 
     val textPaint = remember(density) {
@@ -773,7 +775,7 @@ internal fun CoarseGrid(
             Canvas(Modifier.fillMaxSize()) {
                 val sc = scroll.roundToInt().toFloat() // posisi bulat
                 @Suppress("UNUSED_VARIABLE")
-                val redraw = ThumbSheets.decodeVer + hiTick // berubah saat lembar / thumbnail tajam baru siap
+                val redraw = sheets.decodeVer + hiTick // berubah saat lembar / thumbnail tajam baru siap
                 val sel = selected
                 val mt = if (markOn) markT.value else -1f
                 drawIntoCanvas { canvas ->
@@ -791,8 +793,8 @@ internal fun CoarseGrid(
                         if (row < 0 || row >= l.rows || l.rowCount[row] <= 0) return
                         val a = slots[l.rowFirst[row]]
                         val b = slots[l.rowFirst[row] + l.rowCount[row] - 1]
-                        if (a >= 0) ThumbSheets.ensure(a / ThumbSheets.PER_SHEET, lod)
-                        if (b >= 0) ThumbSheets.ensure(b / ThumbSheets.PER_SHEET, lod)
+                        if (a >= 0) sheets.ensure(a / ThumbSheets.PER_SHEET, lod)
+                        if (b >= 0) sheets.ensure(b / ThumbSheets.PER_SHEET, lod)
                     }
                     val lastVisible = l.rowAt(sc + size.height)
                     val ahead = l.rowAt(sc + size.height * 1.7f)
@@ -850,7 +852,7 @@ internal fun CoarseGrid(
                                     }
                                 }
                                 if (!drawn && slot >= 0) {
-                                    val bmp = ThumbSheets.sheet(slot / ThumbSheets.PER_SHEET, lod)
+                                    val bmp = sheets.sheet(slot / ThumbSheets.PER_SHEET, lod)
                                     if (bmp != null) {
                                         val cp = bmp.width / ThumbSheets.PER_ROW // ukuran satu thumbnail di bitmap ini
                                         val pos = slot % ThumbSheets.PER_SHEET
@@ -898,9 +900,9 @@ internal fun CoarseGrid(
             onSeekStart = { scope.launch { scrollState.scroll { } } }
         )
 
-        if (ThumbSheets.progressDone < ThumbSheets.progressTotal) {
+        if (sheets.progressDone < sheets.progressTotal) {
             Text(
-                "Menyiapkan pratinjau ${ThumbSheets.progressDone}/${ThumbSheets.progressTotal}",
+                "Menyiapkan pratinjau ${if (sheets === ThumbSheets.size) "ukuran " else ""}${sheets.progressDone}/${sheets.progressTotal}",
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
                     .background(Color(0xCC202020), RoundedCornerShape(14.dp))
                     .padding(horizontal = 12.dp, vertical = 5.dp),
@@ -936,7 +938,7 @@ internal fun CoarseGrid(
                 }
             ) {
                 @Suppress("UNUSED_VARIABLE")
-                val redraw = ThumbSheets.decodeVer + lens.tick // gambar ulang saat lembar / thumbnail tajam siap
+                val redraw = sheets.decodeVer + lens.tick // gambar ulang saat lembar / thumbnail tajam siap
                 val hov = lens.hover
                 drawIntoCanvas { canvas ->
                     val nc = canvas.nativeCanvas
@@ -969,7 +971,7 @@ internal fun CoarseGrid(
                             } else {
                                 // cadangan: thumbnail mini dari lembar (buram) sampai yang tajam selesai dimuat
                                 val slot = slots.getOrElse(ci) { -2 }
-                                val sb = if (slot >= 0) ThumbSheets.sheet(slot / ThumbSheets.PER_SHEET, 0) else null
+                                val sb = if (slot >= 0) sheets.sheet(slot / ThumbSheets.PER_SHEET, 0) else null
                                 if (sb != null) {
                                     val cp = sb.width / ThumbSheets.PER_ROW
                                     val pos = slot % ThumbSheets.PER_SHEET

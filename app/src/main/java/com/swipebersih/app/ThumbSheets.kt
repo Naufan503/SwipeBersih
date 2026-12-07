@@ -19,6 +19,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -34,17 +35,84 @@ import java.util.concurrent.ConcurrentHashMap
  * = satu gambar WebP 768x768. Dipakai grid rapat (lebih dari OpenCols = 6 kolom): grid menggambar
  * langsung dari lembar, tanpa memanggil sistem per foto.
  *
- * Penyimpanan (filesDir/sheets): s<N>.webp per lembar dan index.bin (id media -> nomor entri).
+ * Ada DUA set lembar dengan isi yang sama tetapi urutan penempatan berbeda:
+ *  - [date]: thumbnail ditaruh berurutan dari terbaru ke terlama. Dipakai saat urut tanggal (terbaru / terlama):
+ *    tile yang bersebelahan di layar ada di lembar yang sama, jadi hanya sedikit lembar yang didekode.
+ *  - [size]: thumbnail ditaruh berurutan dari ukuran terbesar ke terkecil. Dipakai saat urut ukuran (terbesar /
+ *    terkecil). Dengan satu set saja, urut ukuran mengambil tile dari lembar yang tersebar di mana-mana (berat);
+ *    di set ini tile bertetangga ukuran juga bertetangga di lembar. Terkecil = urutan yang sama dibaca terbalik.
+ *
+ * Penyimpanan per set (filesDir/<nama>): s<N>.webp per lembar dan index.bin (id media -> nomor entri).
+ * Set tanggal: "sheets" (sama dengan versi lama, cache lama tetap terpakai); set ukuran: "sheets_size".
  * Entri e berada di lembar e / 64, posisi e % 64. Entri -1 = thumbnail gagal dibuat (tidak dicoba ulang).
- * Pembuatan jalan di latar belakang, dari media terbaru ke terlama, dan bisa dilanjutkan.
+ * Pembuatan jalan di latar belakang, dari terbaru ke terlama (set tanggal) lalu dari terbesar ke terkecil (set ukuran),
+ * dan bisa dilanjutkan. Set yang sedang dilihat dibuat lebih dulu ([prefer]).
  */
+/** inSampleSize per tingkat resolusi: 0 = 96px, 1 = 48px, 2 = 24px per thumbnail (top-level: aman dipakai saat inisialisasi) */
+private val LODS = intArrayOf(1, 2, 4)
+
 object ThumbSheets {
     const val CELL = 96
-    /** inSampleSize per tingkat resolusi: 0 = 96px, 1 = 48px, 2 = 24px per thumbnail */
-    private val LODS = intArrayOf(1, 2, 4)
     const val PER_ROW = 8
     const val PER_SHEET = PER_ROW * PER_ROW
-    private const val SHEET_PX = CELL * PER_ROW
+    internal const val SHEET_PX = CELL * PER_ROW
+
+    val date = SheetSet("sheets", compareByDescending<Media> { it.date })
+    val size = SheetSet("sheets_size", compareByDescending<Media> { it.size })
+
+    fun of(bySize: Boolean): SheetSet = if (bySize) size else date
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+    private var lastApp: Context? = null
+    private var lastList: List<Media>? = null
+    private var sizeFirst = false
+
+    /**
+     * Tingkat resolusi lembar untuk tile sebesar [tilePx]: thumbnail terkecil yang ukurannya cukup.
+     * Boleh diperbesar sampai sekitar 18%: tanpa ini grid 13-14 kolom (tile 51-55px) memakai lembar 96px
+     * yang 4x lebih besar di memori, sehingga muatan layar melebihi cache dan tile berkedip kosong.
+     */
+    fun lodFor(tilePx: Float): Int {
+        for (i in LODS.indices.reversed()) if ((CELL / LODS[i]) * 1.18f >= tilePx) return i
+        return 0
+    }
+
+    /**
+     * Pastikan semua media di [list] punya thumbnail mini di kedua set. Aman dipanggil berulang:
+     * yang sudah ada di index dilewati, pekerjaan lama dibatalkan lalu dilanjutkan.
+     */
+    @Synchronized
+    fun sync(context: Context, list: List<Media>) {
+        val app = context.applicationContext
+        lastApp = app
+        lastList = list
+        job?.cancel()
+        val first = if (sizeFirst) size else date
+        val second = if (sizeFirst) date else size
+        job = scope.launch {
+            first.build(app, list)
+            second.build(app, list)
+        }
+    }
+
+    /** Set yang sedang ditampilkan grid dibuat lebih dulu (dipanggil saat grid rapat muncul / urutan berganti). */
+    @Synchronized
+    fun prefer(bySize: Boolean) {
+        if (sizeFirst == bySize) return
+        sizeFirst = bySize
+        val a = lastApp ?: return
+        val l = lastList ?: return
+        if (date.complete && size.complete) return
+        sync(a, l)
+    }
+}
+
+class SheetSet internal constructor(private val dirName: String, private val order: Comparator<Media>) {
+    private val CELL = ThumbSheets.CELL
+    private val PER_ROW = ThumbSheets.PER_ROW
+    private val PER_SHEET = ThumbSheets.PER_SHEET
+    private val SHEET_PX = ThumbSheets.SHEET_PX
 
     /** Naik tiap ada entri baru di index (grid menghitung ulang peta slot). */
     var indexVer by mutableIntStateOf(0)
@@ -60,8 +128,9 @@ object ThumbSheets {
     var progressTotal by mutableIntStateOf(0)
         private set
 
+    val complete: Boolean get() = progressTotal > 0 && progressDone >= progressTotal
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var job: Job? = null
     private val buildGate = Semaphore(4)
     private val decodeGate = Semaphore(3)
     private val lock = Any()      // pembuatan lembar (pekerjaan latar)
@@ -78,6 +147,7 @@ object ThumbSheets {
     // kunci = lembar * 4 + tingkat resolusi.
     // Dua cache terpisah: lembar besar (96px / 48px) dan lembar kasar 24px yang kecil. Lembar kasar selalu
     // muat banyak, jadi bisa dipakai sebagai cadangan (buram, bukan kosong) saat lembar besar terbuang dari cache.
+    // Tiap set punya cache sendiri; yang tampil di layar hanya satu set, jadi memori tidak berlipat.
     private val maxMem = Runtime.getRuntime().maxMemory()
     private val cache = object : LruCache<Int, Bitmap>((maxMem / 8).toInt().coerceIn(24 shl 20, 64 shl 20)) {
         override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount
@@ -95,16 +165,6 @@ object ThumbSheets {
 
     /** Nomor entri untuk media ini; -2 = belum ada, -1 = gagal dibuat, >= 0 = valid. */
     fun slotOf(m: Media): Int = index[m.tid] ?: -2
-
-    /**
-     * Tingkat resolusi lembar untuk tile sebesar [tilePx]: thumbnail terkecil yang ukurannya cukup.
-     * Boleh diperbesar sampai sekitar 18%: tanpa ini grid 13-14 kolom (tile 51-55px) memakai lembar 96px
-     * yang 4x lebih besar di memori, sehingga muatan layar melebihi cache dan tile berkedip kosong.
-     */
-    fun lodFor(tilePx: Float): Int {
-        for (i in LODS.indices.reversed()) if ((CELL / LODS[i]) * 1.18f >= tilePx) return i
-        return 0
-    }
 
     /** Minta lembar [n] pada tingkat [lod] didekode (tidak mengembalikan apa-apa). */
     fun ensure(n: Int, lod: Int) {
@@ -152,38 +212,31 @@ object ThumbSheets {
         return null
     }
 
-    /**
-     * Pastikan semua media di [list] punya thumbnail mini. Aman dipanggil berulang:
-     * yang sudah ada di index dilewati, pekerjaan lama dibatalkan lalu dilanjutkan.
-     */
-    fun sync(context: Context, list: List<Media>) {
-        val app = context.applicationContext
-        job?.cancel()
-        job = scope.launch {
-            ensureLoaded(app)
-            val todo = list.sortedByDescending { it.date }.filter { !index.containsKey(it.tid) }
-            progressTotal = list.size
-            progressDone = list.size - todo.size
-            if (todo.isEmpty()) return@launch
-            try {
-                for (batch in todo.chunked(16)) {
-                    ensureActive()
-                    val smalls = coroutineScope {
-                        batch.map { m -> async { buildGate.withPermit { loadSmall(app, m) } } }.awaitAll()
-                    }
-                    synchronized(lock) {
-                        for (i in batch.indices) {
-                            val b = smalls[i]
-                            if (b == null) index[batch[i].tid] = -1 else place(batch[i].tid, b)
-                        }
-                    }
-                    progressDone += batch.size
-                    indexVer++
+    /** Buat thumbnail yang belum ada untuk [list], urutan penempatan mengikuti [order] set ini. */
+    internal suspend fun build(app: Context, list: List<Media>) {
+        ensureLoaded(app)
+        val todo = list.sortedWith(order).filter { !index.containsKey(it.tid) }
+        progressTotal = list.size
+        progressDone = list.size - todo.size
+        if (todo.isEmpty()) return
+        try {
+            for (batch in todo.chunked(16)) {
+                currentCoroutineContext().ensureActive()
+                val smalls = coroutineScope {
+                    batch.map { m -> async { buildGate.withPermit { loadSmall(app, m) } } }.awaitAll()
                 }
-            } finally {
-                withContext(NonCancellable) { synchronized(lock) { flush() } }
+                synchronized(lock) {
+                    for (i in batch.indices) {
+                        val b = smalls[i]
+                        if (b == null) index[batch[i].tid] = -1 else place(batch[i].tid, b)
+                    }
+                }
+                progressDone += batch.size
                 indexVer++
             }
+        } finally {
+            withContext(NonCancellable) { synchronized(lock) { flush() } }
+            indexVer++
         }
     }
 
@@ -191,7 +244,7 @@ object ThumbSheets {
 
     private fun ensureLoaded(context: Context) {
         if (loaded) return
-        val d = File(context.filesDir, "sheets").also { it.mkdirs() }
+        val d = File(context.filesDir, dirName).also { it.mkdirs() }
         dir = d
         val f = File(d, "index.bin")
         if (f.exists()) {

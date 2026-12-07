@@ -76,7 +76,7 @@ flowchart LR
 
 Bar bawah berisi lima tombol: **Video**, **Foto**, **Favorit**, **Album**, **Erase**.
 
-Tombol **Video** dan **Foto** juga menjadi filter untuk **Favorit** dan **Album**: saat hanya Video yang menyala, daftar album, isi album, dan daftar favorit hanya berisi video (begitu juga Foto). Kalau tidak ada yang menyala, semuanya tampil. Di tab Favorit atau Album, ketuk tombol yang sedang menyala untuk mematikan filter (tetap di tab itu); ketuk tombol yang mati untuk pindah ke Foto & Video dengan filter itu. "Salin semua" dan "Pindah semua" di Favorit mengikuti isi yang tampil.
+Tombol **Video** dan **Foto** juga menjadi filter untuk **Favorit**, **Album**, dan **Erase**. Di tab itu tiap tombol berfungsi sebagai saklar: menyala = jenis itu ditampilkan, keduanya menyala = semua. Ketuk **dua kali cepat** pada salah satu tombol untuk membuka **Foto & Video** dengan filter itu (kalau jenis yang diketuk sudah ada di filter sebelumnya, filternya dipertahankan; kalau belum, hanya jenis itu). "Salin semua" dan "Pindah semua" di Favorit mengikuti isi yang tampil.
 
 **Foto dan Video berbagi satu tampilan.** Secara default keduanya menyala bersama
 dengan satu latar bulat yang menyatu, dan galeri menampilkan **semua foto dan video**

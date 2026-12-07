@@ -39,13 +39,13 @@ fun FavoriteScreen(
     onCopyAll: (Boolean) -> Unit,
     onCutAll: () -> Unit,
     gridState: LazyGridState = rememberLazyGridState(),
-    albumGridState: LazyGridState = rememberLazyGridState()
+    albumGridState: LazyGridState = rememberLazyGridState(),
+    selection: SelectionState = remember { SelectionState() }
 ) {
     var albumView by remember { mutableStateOf(store.favAlbumView) }
     var openAlbum by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<FavConfirm?>(null) }
-    val selection = remember { SelectionState() }
     SelectionPrune(selection, items)
     BackHandler(enabled = albumView && openAlbum != null && !selection.active) { openAlbum = null; gridState.requestScrollToItem(0) }
 
@@ -53,7 +53,12 @@ fun FavoriteScreen(
         items.groupBy { it.folder }
             .map { (n, l) -> AlbumInfo(n, l.maxByOrNull { it.date }!!, l.size, l.sumOf { it.size }) }
     }
-    val shown = if (albumView && openAlbum != null) items.filter { it.folder == openAlbum } else items
+    val scope = rememberCoroutineScope()
+    var sort by remember {
+        mutableStateOf(runCatching { Sort.valueOf(store.favSort) }.getOrDefault(Sort.NEWEST).takeIf { it in GallerySorts } ?: Sort.NEWEST)
+    }
+    val sortedItems = remember(items, sort) { items.sortedFor(sort) }
+    val shown = if (albumView && openAlbum != null) sortedItems.filter { it.folder == openAlbum } else sortedItems
     val none = items.isEmpty()
 
     val menuContent: @Composable RowScope.() -> Unit = {
@@ -107,6 +112,9 @@ fun FavoriteScreen(
                 if (selection.active) SelectionActions(selection, shown, onErase, onClip, favs, onFav)
                 else SwipeButton(onSwipe)
                 SelectButton(selection, shown)
+                SortMenuButton(GallerySorts, sort, { it.label }) {
+                    if (it != sort) { sort = it; store.favSort = it.name; resetGridTop(gridState, scope) }
+                }
                 menuContent()
             }
             if (shown.isEmpty()) {
@@ -118,12 +126,14 @@ fun FavoriteScreen(
                     )
                 }
             } else {
-                MediaGrid(
-                    shown, headers = true, showSize = false, colsF = colsF,
-                    onOpen = { m -> onOpen(shown, m) }, selection = selection,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    favs = favs, headerFolder = !albumView, state = gridState
-                )
+                key(sort) {
+                    MediaGrid(
+                        shown, headers = sort.isByDate(), showSize = sort.isBySize(), colsF = colsF,
+                        onOpen = { m -> onOpen(shown, m) }, selection = selection,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        favs = favs, headerFolder = !albumView, state = gridState, bySize = sort.isBySize()
+                    )
+                }
             }
         }
     }

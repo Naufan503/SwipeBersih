@@ -255,14 +255,14 @@ fun FullViewer(
     }
 
     // Setelah undo, kembali ke media yang dipulihkan
+    // goto baru dikosongkan SETELAH scroll selesai: mengosongkannya dulu mengganti key efek ini dan membatalkan
+    // scroll yang sedang jalan (penyebab preview tetap di media saat itu setelah Undo)
     LaunchedEffect(goto, visible) {
-        val k = goto
-        if (k != null) {
-            val idx = visible.indexOfFirst { it.key == k }
-            if (idx >= 0) {
-                goto = null
-                pagerState.animateScrollToPage(idx)
-            }
+        val k = goto ?: return@LaunchedEffect
+        val idx = visible.indexOfFirst { it.key == k }
+        if (idx >= 0) {
+            pagerState.scrollToPage(idx)
+            goto = null
         }
     }
 
@@ -401,10 +401,14 @@ fun FullViewer(
                 ) {
                     Column(sideMod, horizontalAlignment = Alignment.CenterHorizontally) {
                         val en = current != null
+                        OptButton(true, if (alignCenter) Icons.Default.CenterFocusStrong else Icons.Default.CenterFocusWeak,
+                            "Tengah", "Zoom tetap di tengah", tint = if (alignCenter) Color(0xFF64B5F6) else Color.White) { alignCenter = !alignCenter; touch++ }
                         ActionIcon(Icons.Default.Info, "Info detail", enabled = en, compact = true) { infoMedia = current; touch++ }
-                        ActionIcon(Icons.Default.Share, "Bagikan", enabled = en, compact = true) { current?.let { shareMedia(context, it) } }
-                        ActionIcon(Icons.Default.ContentCopy, "Salin", enabled = en, compact = true) { current?.let { onCopy(it) } }
-                        ActionIcon(Icons.Default.ContentCut, "Potong", enabled = en, compact = true) { current?.let { onCut(it) } }
+                        if (!restoreMode) {
+                            ActionIcon(Icons.Default.Share, "Bagikan", enabled = en, compact = true) { current?.let { shareMedia(context, it) } }
+                            ActionIcon(Icons.Default.ContentCopy, "Salin", enabled = en, compact = true) { current?.let { onCopy(it) } }
+                            ActionIcon(Icons.Default.ContentCut, "Potong", enabled = en, compact = true) { current?.let { onCut(it) } }
+                        }
                         DoubleTapIcon(
                             Icons.Default.SkipPrevious, "Awal / video sebelumnya",
                             onSingle = { player.seekTo(0); touch++ },
@@ -432,13 +436,13 @@ fun FullViewer(
                             enabled = current != null, compact = true
                         ) { erase() }
                         ActionIcon(Icons.Default.Undo, "Undo", enabled = undoStack.isNotEmpty(), compact = true) { undo() }
-                        val isFav = current?.key in favs
-                        ActionIcon(
-                            if (isFav) Icons.Default.Star else Icons.Default.StarBorder, "Favorit",
-                            tint = if (isFav) FavColor else Color.White, enabled = current != null, compact = true
-                        ) { current?.let { onFav(it) }; touch++ }
-                        OptButton(true, if (alignCenter) Icons.Default.CenterFocusStrong else Icons.Default.CenterFocusWeak,
-                            "Tengah", "Zoom tetap di tengah", tint = if (alignCenter) Color(0xFF64B5F6) else Color.White) { alignCenter = !alignCenter; touch++ }
+                        if (!restoreMode) {
+                            val isFav = current?.key in favs
+                            ActionIcon(
+                                if (isFav) Icons.Default.Star else Icons.Default.StarBorder, "Favorit",
+                                tint = if (isFav) FavColor else Color.White, enabled = current != null, compact = true
+                            ) { current?.let { onFav(it) }; touch++ }
+                        }
                         OptButton(true, Icons.Default.ScreenRotation, "Potret", "Putar layar") { orient = nextOrient(orient); uiVisible = true; touch++ }
                         SpeedButton(true, speed, { speed = it; touch++ }) { touch++ }
                         OptButton(true, if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
@@ -517,13 +521,16 @@ private fun MediaActions(
 ) {
     val items: @Composable () -> Unit = {
         ActionIcon(Icons.Default.Info, "Info detail", enabled = enabled, compact = vertical, onClick = onInfo)
-        ActionIcon(Icons.Default.Share, "Bagikan", enabled = enabled, compact = vertical, onClick = onShare)
-        ActionIcon(Icons.Default.ContentCopy, "Salin", enabled = enabled, compact = vertical, onClick = onCopy)
-        ActionIcon(Icons.Default.ContentCut, "Potong", enabled = enabled, compact = vertical, onClick = onCut)
-        ActionIcon(
-            if (isFav) Icons.Default.Star else Icons.Default.StarBorder, "Favorit",
-            tint = if (isFav) FavColor else Color.White, enabled = enabled, compact = vertical, onClick = onFav
-        )
+        // di tab Erase (restoreMode) tidak ada bagikan, salin, potong, favorit
+        if (!restoreMode) {
+            ActionIcon(Icons.Default.Share, "Bagikan", enabled = enabled, compact = vertical, onClick = onShare)
+            ActionIcon(Icons.Default.ContentCopy, "Salin", enabled = enabled, compact = vertical, onClick = onCopy)
+            ActionIcon(Icons.Default.ContentCut, "Potong", enabled = enabled, compact = vertical, onClick = onCut)
+            ActionIcon(
+                if (isFav) Icons.Default.Star else Icons.Default.StarBorder, "Favorit",
+                tint = if (isFav) FavColor else Color.White, enabled = enabled, compact = vertical, onClick = onFav
+            )
+        }
         ActionIcon(Icons.Default.Undo, "Undo", enabled = canUndo, compact = vertical, onClick = onUndo)
         ActionIcon(
             if (restoreMode) Icons.Default.Replay else Icons.Default.Delete,

@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
@@ -214,11 +215,22 @@ fun MediaGrid(
     state: LazyGridState = rememberLazyGridState(),
     /** Batas zoom-out untuk layar ini (tab Erase dibatasi 6 kolom). */
     maxCols: Int = MaxCols,
-    /** Ceklis di tiap media (tab Erase): ketuk ceklis = pilih. Di 1 kolom ceklis menempel di layar. */
-    showChecks: Boolean = false,
+    /**
+     * Ceklis di tiap media (sampai 6 kolom): ketuk ceklis = pilih, ketuk media = buka preview tanpa mengubah pilihan.
+     * Di 1 kolom ceklis menempel di layar. Muncul saat mode select aktif, atau selalu jika [checksAlways].
+     */
+    showChecks: Boolean = true,
+    /** Ceklis selalu tampil, tanpa menunggu mode select (tab Erase). */
+    checksAlways: Boolean = false,
     /** Tanggal yang dipakai untuk pembatas hari (tab Erase: tanggal masuk erase). */
-    dateOf: (Media) -> Long = DefaultDateOf
+    dateOf: (Media) -> Long = DefaultDateOf,
+    /**
+     * Daftar ini diurutkan menurut ukuran: grid rapat memakai set lembar thumbnail urut ukuran
+     * ([ThumbSheets.size]) supaya tile bertetangga ada di lembar yang sama (urut tanggal memakai [ThumbSheets.date]).
+     */
+    bySize: Boolean = false
 ) {
+    val sheets = ThumbSheets.of(bySize)
     val cells = remember(items, headers, headerFolder, dateOf) { buildCells(items, headers, headerFolder, dateOf) }
     val cols = colsF.floatValue.roundToInt().coerceIn(1, maxCols)
     val density = LocalDensity.current
@@ -226,6 +238,8 @@ fun MediaGrid(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val coarse = cols > OpenCols
+    // set lembar yang sedang dilihat dibuat lebih dulu kalau pembuatan di latar belakang belum selesai
+    LaunchedEffect(bySize) { ThumbSheets.prefer(bySize) }
     // Kedipan border tepi grid: tanda ketuk sudah langsung membuka foto (tiba di DirectOpenCols kolom atau kurang)
     val flash = remember { Animatable(0f) }
     fun blink() {
@@ -256,7 +270,7 @@ fun MediaGrid(
         if (coarse) {
             // Grid rapat: satu Canvas yang menggambar dari lembar thumbnail mini (lihat CoarseGrid.kt)
             CoarseGrid(
-                cells = cells, cols = cols, colsF = colsF, gridState = state, selection = selection,
+                cells = cells, sheets = sheets, cols = cols, colsF = colsF, gridState = state, selection = selection,
                 widthPx = constraints.maxWidth.toFloat(), heightPx = constraints.maxHeight.toFloat(),
                 onMarquee = { marquee = it }, blink = { blink() },
                 days = days, onOpen = onOpen, markKey = markKey, onMarkDone = { markKey = null }
@@ -575,7 +589,7 @@ fun MediaGrid(
                     // Grid rapat: satu node per tile, digambar langsung (tanpa Box/Image/clickable per tile)
                     if (coarse) ThumbLite(m, tilePx, frame, selected = sel, loadDelayMs = 140L) else Box(
                         frame.combinedClickable(
-                            onClick = { if (selection.active) selection.toggle(m.key) else onOpen(m) },
+                            onClick = { if (selection.active && !showChecks) selection.toggle(m.key) else onOpen(m) },
                             onLongClick = {
                                 if (!selection.active) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -616,7 +630,7 @@ fun MediaGrid(
                             }
                         }
                         // ceklis di tiap media; di 1 kolom digambar oleh StickyChecks supaya menempel di layar
-                        if (showChecks && cols >= 2) {
+                        if (showChecks && cols >= 2 && (checksAlways || selection.active)) {
                             CheckToggle(sel, Modifier.align(Alignment.TopStart), if (cols > 4) 18.dp else 22.dp) {
                                 if (selection.active) selection.toggle(m.key) else selection.start(m.key)
                             }
@@ -625,7 +639,7 @@ fun MediaGrid(
                 }
             }
         }
-        if (showChecks && cols == 1) StickyChecks(state, selection)
+        if (showChecks && cols == 1 && (checksAlways || selection.active)) StickyChecks(state, selection)
         FastScroller(state, cells, scope)
         }
         Canvas(Modifier.fillMaxSize()) {
@@ -663,6 +677,12 @@ private fun CheckToggle(on: Boolean, modifier: Modifier, iconSize: androidx.comp
  */
 @Composable
 private fun BoxScope.StickyChecks(state: LazyGridState, selection: SelectionState) {
+    // dipotong ke area grid: ceklis yang terdorong naik bersama medianya tidak boleh keluar menimpa panel atas
+    Box(Modifier.matchParentSize().clipToBounds()) { StickyChecksInner(state, selection) }
+}
+
+@Composable
+private fun BoxScope.StickyChecksInner(state: LazyGridState, selection: SelectionState) {
     val density = LocalDensity.current
     val boxPx = with(density) { (22.dp + 16.dp).roundToPx() }
     val marginPx = with(density) { 2.dp.roundToPx() }
@@ -789,7 +809,7 @@ fun SelectionActions(
     selection: SelectionState,
     items: List<Media>,
     onErase: (List<Media>) -> Unit,
-    onClip: (List<Media>, Boolean) -> Unit,
+    onClip: ((List<Media>, Boolean) -> Unit)?,
     favs: Set<String> = emptySet(),
     onFav: ((List<Media>) -> Unit)? = null,
     restore: Boolean = false,
@@ -806,11 +826,13 @@ fun SelectionActions(
             )
         }
     }
-    IconButton(onClick = { onClip(chosen, false); selection.exit() }, enabled = !none) {
-        Icon(Icons.Default.ContentCopy, "Salin")
-    }
-    IconButton(onClick = { onClip(chosen, true); selection.exit() }, enabled = !none) {
-        Icon(Icons.Default.ContentCut, "Potong")
+    if (onClip != null) {
+        IconButton(onClick = { onClip(chosen, false); selection.exit() }, enabled = !none) {
+            Icon(Icons.Default.ContentCopy, "Salin")
+        }
+        IconButton(onClick = { onClip(chosen, true); selection.exit() }, enabled = !none) {
+            Icon(Icons.Default.ContentCut, "Potong")
+        }
     }
     IconButton(onClick = { onErase(chosen); selection.exit() }, enabled = !none) {
         val dim = LocalContentColor.current.copy(alpha = 0.38f)
@@ -859,13 +881,44 @@ fun SelectionPrune(selection: SelectionState, items: List<Media>) {
     BackHandler(enabled = selection.active) { selection.exit() }
 }
 
+/** Tombol urutan sendiri (ikon Sort), terpisah dari menu titik tiga. */
+@Composable
+fun <T> SortMenuButton(options: List<T>, current: T, label: (T) -> String, onPick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Default.Sort, "Urutan") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { o ->
+                DropdownMenuItem(
+                    text = { Text(label(o)) },
+                    leadingIcon = { if (o == current) Icon(Icons.Default.Check, null) else Spacer(Modifier.size(24.dp)) },
+                    onClick = { onPick(o); open = false }
+                )
+            }
+        }
+    }
+}
+
+/** Urutan yang ditawarkan di tombol sort tab Foto/Video dan Favorit (Nama hanya di isi album). */
+internal val GallerySorts = listOf(Sort.NEWEST, Sort.OLDEST, Sort.LARGEST, Sort.SMALLEST)
+
+internal fun Sort.isBySize() = this == Sort.LARGEST || this == Sort.SMALLEST
+internal fun Sort.isByDate() = this == Sort.NEWEST || this == Sort.OLDEST
+
+/** Urutan diganti: daftar baru mulai dari atas (grid biasa dan grid rapat). */
+internal fun resetGridTop(state: LazyGridState, scope: CoroutineScope) {
+    GridAnchors.put(state, 0)
+    scope.launch { state.scrollToItem(0) }
+}
+
 /** Tab Foto dan Video: semua media satu jenis, dipisah per hari. */
 @Composable
 fun MediaTab(
     title: String,
     items: List<Media>,
     colsF: MutableFloatState,
-    onOpen: (Media) -> Unit,
+    store: Store,
+    onOpen: (List<Media>, Media) -> Unit,
     onSwipe: () -> Unit,
     onErase: (List<Media>) -> Unit,
     onClip: (List<Media>, Boolean) -> Unit,
@@ -873,24 +926,33 @@ fun MediaTab(
     onFav: (List<Media>) -> Unit,
     separators: Boolean = true,
     onSeparators: (Boolean) -> Unit = {},
-    gridState: LazyGridState = rememberLazyGridState()
+    gridState: LazyGridState = rememberLazyGridState(),
+    selection: SelectionState = remember { SelectionState() }
 ) {
-    val selection = remember { SelectionState() }
     SelectionPrune(selection, items)
+    val scope = rememberCoroutineScope()
+    var sort by remember {
+        mutableStateOf(runCatching { Sort.valueOf(store.mediaSort) }.getOrDefault(Sort.NEWEST).takeIf { it in GallerySorts } ?: Sort.NEWEST)
+    }
+    val sorted = remember(items, sort) { items.sortedFor(sort) }
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         ScreenBar(
             if (selection.active) "${selection.keys.size} dipilih" else title,
             "${items.size} • ${sizeText(items.sumOf { it.size })}"
         ) {
-            if (selection.active) SelectionActions(selection, items, onErase, onClip, favs, onFav) else SwipeButton(onSwipe)
-            SelectButton(selection, items)
+            if (selection.active) SelectionActions(selection, sorted, onErase, onClip, favs, onFav) else SwipeButton(onSwipe)
+            SelectButton(selection, sorted)
+            SortMenuButton(GallerySorts, sort, { it.label }) {
+                if (it != sort) { sort = it; store.mediaSort = it.name; resetGridTop(gridState, scope) }
+            }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Tampilan") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Pembatas tanggal") },
-                        leadingIcon = { Checkbox(checked = separators, onCheckedChange = null) },
+                        text = { Text(if (sort.isByDate()) "Pembatas tanggal" else "Pembatas tanggal (urut tanggal saja)") },
+                        enabled = sort.isByDate(),
+                        leadingIcon = { Checkbox(checked = separators, onCheckedChange = null, enabled = sort.isByDate()) },
                         onClick = { onSeparators(!separators); menu = false }
                     )
                 }
@@ -899,8 +961,12 @@ fun MediaTab(
         if (items.isEmpty()) {
             Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Tidak ada media") }
         } else {
-            MediaGrid(items, headers = separators, showSize = false, colsF = colsF, onOpen = onOpen, selection = selection,
-                modifier = Modifier.weight(1f).fillMaxWidth(), favs = favs, state = gridState)
+            // key(sort): grid dibuat ulang saat urutan berganti (mulai dari atas, set lembar thumbnail sesuai urutan)
+            key(sort) {
+                MediaGrid(sorted, headers = separators && sort.isByDate(), showSize = sort.isBySize(), colsF = colsF,
+                    onOpen = { m -> onOpen(sorted, m) }, selection = selection,
+                    modifier = Modifier.weight(1f).fillMaxWidth(), favs = favs, state = gridState, bySize = sort.isBySize())
+            }
         }
     }
 }
@@ -1027,10 +1093,11 @@ fun AlbumDetail(
     onClip: (List<Media>, Boolean) -> Unit,
     favs: Set<String>,
     onFav: (List<Media>) -> Unit,
-    gridState: LazyGridState = rememberLazyGridState()
+    gridState: LazyGridState = rememberLazyGridState(),
+    selection: SelectionState = remember { SelectionState() }
 ) {
-    val selection = remember { SelectionState() }
     SelectionPrune(selection, items)
+    val scope = rememberCoroutineScope()
     var sort by remember { mutableStateOf(runCatching { Sort.valueOf(store.albumSort) }.getOrDefault(Sort.NEWEST)) }
     var separators by remember { mutableStateOf(store.albumSeparators) }
     var menu by remember { mutableStateOf(false) }
@@ -1051,20 +1118,13 @@ fun AlbumDetail(
                 }
                 SwipeButton(onSwipe)
             }
-            SelectButton(selection, items)
+            SelectButton(selection, sorted)
+            SortMenuButton(Sort.entries, sort, { it.label }) {
+                if (it != sort) { sort = it; store.albumSort = it.name; resetGridTop(gridState, scope) }
+            }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Urutan dan tampilan") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Tampilan") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    Sort.entries.forEach { s ->
-                        DropdownMenuItem(
-                            text = { Text(s.label) },
-                            leadingIcon = {
-                                if (s == sort) Icon(Icons.Default.Check, null) else Spacer(Modifier.size(24.dp))
-                            },
-                            onClick = { sort = s; store.albumSort = s.name; menu = false }
-                        )
-                    }
-                    HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text(if (dateSort) "Pembatas tanggal" else "Pembatas tanggal (urut tanggal saja)") },
                         enabled = dateSort,
@@ -1074,13 +1134,16 @@ fun AlbumDetail(
                 }
             }
         }
-        MediaGrid(
-            sorted, headers = separators && dateSort, showSize = bySize, colsF = colsF,
-            onOpen = { m -> onOpen(sorted, m) },
-            selection = selection,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            favs = favs,
-            state = gridState
-        )
+        key(sort) {
+            MediaGrid(
+                sorted, headers = separators && dateSort, showSize = bySize, colsF = colsF,
+                onOpen = { m -> onOpen(sorted, m) },
+                selection = selection,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                favs = favs,
+                state = gridState,
+                bySize = bySize
+            )
+        }
     }
 }

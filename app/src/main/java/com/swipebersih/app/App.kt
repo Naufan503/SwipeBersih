@@ -74,6 +74,9 @@ fun App() {
     // kapan tiap media ditandai erase (pengurutan di tab Erase); entri lama sebelum fitur ini tidak punya waktu
     var erasedAt by remember { mutableStateOf(store.erasedAt()) }
     val eraseColsF = remember { mutableFloatStateOf(3f) }
+    // Mode select tiap layar disimpan di sini: membuka preview (layar penuh) tidak menghapus ceklis yang sudah dipilih
+    val selections = remember { HashMap<String, SelectionState>() }
+    fun selFor(key: String): SelectionState = selections.getOrPut(key) { SelectionState() }
     var favs by remember { mutableStateOf(store.favs()) }
     var albumSort by remember { mutableStateOf(runCatching { AlbumSort.valueOf(store.albumListSort) }.getOrDefault(AlbumSort.NEWEST)) }
     val albumColsF = remember { mutableFloatStateOf(2f) }
@@ -90,6 +93,34 @@ fun App() {
     val colsF = remember { mutableFloatStateOf(3f) }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+
+    // Tombol Video / Foto. Di Foto & Video: ketuk = hanya jenis itu, ketuk lagi = semua.
+    // Di Favorit / Album / Erase: tiap tombol menyala / mati (keduanya menyala = semua); ketuk dua kali cepat =
+    // buka Foto & Video dengan filter itu: jenis yang diketuk sudah ada di filter sebelumnya -> filter sebelumnya
+    // dipertahankan, kalau belum -> hanya jenis yang diketuk.
+    var lastTapVideo by remember { mutableStateOf<Boolean?>(null) }
+    var lastTapAt by remember { mutableStateOf(0L) }
+    var preTapFilter by remember { mutableStateOf(MediaFilter.ALL) }
+    fun tapFilter(isVideo: Boolean) {
+        val only = if (isVideo) MediaFilter.VIDEO else MediaFilter.PHOTO
+        if (tab == HomeTab.MEDIA) {
+            filter = if (filter == only) MediaFilter.ALL else only
+            return
+        }
+        val now = android.os.SystemClock.uptimeMillis()
+        if (lastTapVideo == isVideo && now - lastTapAt < 350L) {
+            lastTapVideo = null
+            val pre = preTapFilter
+            filter = if (pre == MediaFilter.ALL || pre == only) pre else only
+            tab = HomeTab.MEDIA
+        } else {
+            preTapFilter = filter
+            lastTapVideo = isVideo
+            lastTapAt = now
+            // ketukan pertama langsung berlaku (menyalakan / mematikan jenis itu); satu-satunya yang menyala -> semua
+            filter = if (filter == MediaFilter.ALL) (if (isVideo) MediaFilter.PHOTO else MediaFilter.VIDEO) else MediaFilter.ALL
+        }
+    }
 
     fun reportOps(results: List<OpResult>, verb: String) {
         val ok = results.count { it.ok }
@@ -297,15 +328,16 @@ fun App() {
                         MediaFilter.VIDEO -> videos
                     }
                     MediaTab(
-                        filter.title, list, colsF,
-                        onOpen = { m -> viewer = ViewerReq(list, m.key) },
+                        filter.title, list, colsF, store,
+                        onOpen = { l, m -> viewer = ViewerReq(l, m.key) },
                         onSwipe = { swipe = SwipeReq(filter.swipeKind, null) },
                         favs = favs, onFav = { l -> toggleFav(l) },
                         onErase = { l -> eraseMany(l) },
                         onClip = { l, cut -> clipMany(l, cut) },
                         separators = mediaSep,
                         onSeparators = { mediaSep = it; store.mediaSeparators = it },
-                        gridState = gridState("media:" + filter.name)
+                        gridState = gridState("media:" + filter.name),
+                        selection = selFor("media")
                     )
                 }
                 HomeTab.FAV -> FavoriteScreen(
@@ -321,7 +353,8 @@ fun App() {
                     onCopyAll = { u -> favCopyAll(u) },
                     onCutAll = { favCutAll() },
                     gridState = gridState("fav:" + filter.name),
-                    albumGridState = gridState("favAlbums:" + filter.name)
+                    albumGridState = gridState("favAlbums:" + filter.name),
+                    selection = selFor("fav")
                 )
                 HomeTab.ALBUM -> {
                     val name = album
@@ -348,7 +381,8 @@ fun App() {
                             onPaste = { paste(name) },
                             onErase = { list -> eraseMany(list) },
                             onClip = { list, cut -> clipMany(list, cut) },
-                            gridState = gridState("album:" + name + ":" + filter.name)
+                            gridState = gridState("album:" + name + ":" + filter.name),
+                            selection = selFor("album:" + name)
                         )
                     }
                 }
@@ -358,40 +392,21 @@ fun App() {
                     erasedAt = erasedAt,
                     colsF = eraseColsF,
                     store = store,
-                    favs = favs,
                     onOpen = { list, m -> viewer = ViewerReq(list, m.key, restore = true) },
                     onRestore = { list -> update(erased - list.mapTo(HashSet()) { it.key }, kept) },
                     onDelete = { list -> if (list.isNotEmpty()) request(list) },
-                    onClip = { list, cut -> clipMany(list, cut) },
-                    onFav = { l -> toggleFav(l) },
-                    gridState = gridState("erase:" + filter.name)
+                    gridState = gridState("erase:" + filter.name),
+                    selection = selFor("erase")
                 )
             }
         }
         HomeBar(
             tab = tab, filter = filter, erasedCount = erased.size,
-            onVideo = {
-                // di Foto & Video, Favorit, atau Album saat Video sedang aktif: ketuk lagi = kembali ke semua (tetap di tab itu).
-                // Selain itu: Video aktif dan pindah ke Foto & Video
-                val onFiltered = tab == HomeTab.MEDIA || tab == HomeTab.FAV || tab == HomeTab.ALBUM || tab == HomeTab.ERASE
-                if (onFiltered && filter == MediaFilter.VIDEO) {
-                    filter = MediaFilter.ALL
-                } else {
-                    filter = MediaFilter.VIDEO
-                    tab = HomeTab.MEDIA
-                }
-            },
-            onPhoto = {
-                val onFiltered = tab == HomeTab.MEDIA || tab == HomeTab.FAV || tab == HomeTab.ALBUM || tab == HomeTab.ERASE
-                if (onFiltered && filter == MediaFilter.PHOTO) {
-                    filter = MediaFilter.ALL
-                } else {
-                    filter = MediaFilter.PHOTO
-                    tab = HomeTab.MEDIA
-                }
-            },
+            onVideo = { tapFilter(true) },
+            onPhoto = { tapFilter(false) },
             onTab = { t ->
                 if (t == HomeTab.ALBUM && tab == HomeTab.ALBUM) album = null
+                if (t != tab) selections.values.forEach { it.exit() } // pindah tab: keluar dari mode select
                 tab = t
             }
         )
@@ -411,19 +426,17 @@ private fun HomeBar(
     onPhoto: () -> Unit,
     onTab: (HomeTab) -> Unit
 ) {
-    val onMedia = tab == HomeTab.MEDIA
-    // Favorit dan Album ikut filter ini: tombol yang aktif menyala di sana, tidak ada yang menyala = semua
-    val onFiltered = onMedia || tab == HomeTab.FAV || tab == HomeTab.ALBUM || tab == HomeTab.ERASE
-    val merged = onMedia && filter == MediaFilter.ALL
+    // Video / Foto menyala sesuai filter di semua tab (keduanya menyala = semua), dan menyatu saat keduanya menyala
+    val merged = filter == MediaFilter.ALL
     NavigationBar {
         BarItem(
             Icons.Default.Videocam, "Video", Modifier.weight(1f),
-            selected = if (onMedia) filter != MediaFilter.PHOTO else onFiltered && filter == MediaFilter.VIDEO,
+            selected = filter != MediaFilter.PHOTO,
             side = -1, merged = merged, onClick = onVideo
         )
         BarItem(
             Icons.Default.Photo, "Foto", Modifier.weight(1f),
-            selected = if (onMedia) filter != MediaFilter.VIDEO else onFiltered && filter == MediaFilter.PHOTO,
+            selected = filter != MediaFilter.VIDEO,
             side = 1, merged = merged, onClick = onPhoto
         )
         BarItem(

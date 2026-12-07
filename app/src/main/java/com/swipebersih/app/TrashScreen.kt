@@ -11,7 +11,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 
 /** Warna tombol restore (pengganti tombol sampah merah di tab Erase). */
 val RestoreColor = Color(0xFF43A047)
@@ -40,15 +39,13 @@ fun EraseTab(
     erasedAt: Map<String, Long>,
     colsF: MutableFloatState,
     store: Store,
-    favs: Set<String>,
     onOpen: (List<Media>, Media) -> Unit,
     onRestore: (List<Media>) -> Unit,
     onDelete: (List<Media>) -> Unit,
-    onClip: (List<Media>, Boolean) -> Unit,
-    onFav: (List<Media>) -> Unit,
-    gridState: LazyGridState = rememberLazyGridState()
+    gridState: LazyGridState = rememberLazyGridState(),
+    /** Dibuat di App supaya pilihan (ceklis) tidak hilang saat membuka preview lalu kembali. */
+    selection: SelectionState = remember { SelectionState() }
 ) {
-    val selection = remember { SelectionState() }
     SelectionPrune(selection, items)
     val scope = rememberCoroutineScope()
     var sort by remember {
@@ -57,6 +54,7 @@ fun EraseTab(
     var separators by remember { mutableStateOf(store.eraseSeparators) }
     var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<List<Media>?>(null) }
+    var confirmRestoreAll by remember { mutableStateOf(false) }
 
     // media lama (ditandai sebelum ada pencatatan waktu) memakai tanggal medianya
     val sorted = remember(items, sort, erasedAt) {
@@ -76,13 +74,15 @@ fun EraseTab(
             "${items.size} • ${sizeText(items.sumOf { it.size })}"
         ) {
             if (selection.active) {
+                // di tab Erase tidak ada favorit / salin / potong; restore terpilih langsung tanpa konfirmasi
                 SelectionActions(
-                    selection, sorted, onRestore, onClip, favs, onFav,
+                    selection, sorted, onErase = onRestore, onClip = null,
                     restore = true, onDeleteForever = { confirm = it }
                 )
             } else {
                 // tanpa pilihan, restore dan hapus berlaku untuk semua yang tampil
-                IconButton(onClick = { onRestore(sorted) }, enabled = sorted.isNotEmpty()) {
+                // restore SEMUA minta konfirmasi (satuan / terpilih tidak)
+                IconButton(onClick = { confirmRestoreAll = true }, enabled = sorted.isNotEmpty()) {
                     Icon(Icons.Default.Replay, "Restore semua", tint = if (sorted.isEmpty()) dim else RestoreColor)
                 }
                 IconButton(onClick = { confirm = sorted }, enabled = sorted.isNotEmpty()) {
@@ -90,26 +90,20 @@ fun EraseTab(
                 }
             }
             SelectButton(selection, sorted)
+            SortMenuButton(EraseSort.entries, sort, { it.label }) { s ->
+                if (s != sort) {
+                    sort = s
+                    store.eraseSort = s.name
+                    resetGridTop(gridState, scope)
+                }
+            }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Tampilan") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    EraseSort.entries.forEach { s ->
-                        DropdownMenuItem(
-                            text = { Text(s.label) },
-                            leadingIcon = { if (s == sort) Icon(Icons.Default.Check, null) else Spacer(Modifier.size(24.dp)) },
-                            onClick = {
-                                sort = s
-                                store.eraseSort = s.name
-                                menu = false
-                                scope.launch { gridState.scrollToItem(0) }
-                            }
-                        )
-                    }
-                    HorizontalDivider()
                     DropdownMenuItem(
-                        text = { Text("Pembatas tanggal") },
+                        text = { Text(if (sort.byDate) "Pembatas tanggal" else "Pembatas tanggal (urut tanggal saja)") },
                         enabled = sort.byDate,
-                        leadingIcon = { Checkbox(checked = separators, onCheckedChange = null) },
+                        leadingIcon = { Checkbox(checked = separators, onCheckedChange = null, enabled = sort.byDate) },
                         onClick = { separators = !separators; store.eraseSeparators = separators; menu = false }
                     )
                 }
@@ -123,13 +117,30 @@ fun EraseTab(
                 )
             }
         } else {
-            MediaGrid(
-                sorted, headers = separators && sort.byDate, showSize = true, colsF = colsF,
-                onOpen = { m -> onOpen(sorted, m) }, selection = selection,
-                modifier = Modifier.weight(1f).fillMaxWidth(), favs = favs, state = gridState,
-                maxCols = EraseMaxCols, showChecks = true, dateOf = dateOf
-            )
+            key(sort) {
+                MediaGrid(
+                    sorted, headers = separators && sort.byDate, showSize = true, colsF = colsF,
+                    onOpen = { m -> onOpen(sorted, m) }, selection = selection,
+                    modifier = Modifier.weight(1f).fillMaxWidth(), state = gridState,
+                    maxCols = EraseMaxCols, showChecks = true, checksAlways = true, dateOf = dateOf,
+                    bySize = !sort.byDate
+                )
+            }
         }
+    }
+
+    if (confirmRestoreAll) {
+        AlertDialog(
+            onDismissRequest = { confirmRestoreAll = false },
+            title = { Text("Restore semua?") },
+            text = { Text("${sorted.size} file (${sizeText(sorted.sumOf { it.size })}) akan dikembalikan ke galeri.") },
+            confirmButton = {
+                TextButton(onClick = { confirmRestoreAll = false; onRestore(sorted); selection.exit() }) {
+                    Text("Ya, restore", color = RestoreColor)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmRestoreAll = false }) { Text("Batal") } }
+        )
     }
 
     confirm?.let { target ->

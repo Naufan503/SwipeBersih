@@ -219,6 +219,16 @@ class Store(context: Context) {
         get() = prefs.getBoolean("mediaSep", true)
         set(v) { prefs.edit().putBoolean("mediaSep", v).apply() }
 
+    /** Urutan tab Foto/Video (nama enum Sort) */
+    var mediaSort: String
+        get() = prefs.getString("mediaSort", Sort.NEWEST.name) ?: Sort.NEWEST.name
+        set(v) { prefs.edit().putString("mediaSort", v).apply() }
+
+    /** Urutan tab Favorit (nama enum Sort) */
+    var favSort: String
+        get() = prefs.getString("favSort", Sort.NEWEST.name) ?: Sort.NEWEST.name
+        set(v) { prefs.edit().putString("favSort", v).apply() }
+
     var favAlbumView: Boolean
         get() = prefs.getBoolean("favAlbumView", false)
         set(v) { prefs.edit().putBoolean("favAlbumView", v).apply() }
