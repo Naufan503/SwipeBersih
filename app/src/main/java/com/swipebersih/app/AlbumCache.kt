@@ -11,6 +11,19 @@ import java.io.File
  * seketika saat cold start sebelum seluruh MediaStore selesai dimuat. Dibuat ulang setiap daftar
  * lengkap selesai dimuat, jadi isinya selalu menyusul yang terbaru.
  */
+internal fun Media.toJson(): JSONObject = JSONObject().apply {
+    put("uri", uri.toString()); put("v", isVideo); put("folder", folder)
+    put("date", date); put("size", size); put("n", name); put("rel", relPath)
+    put("mime", mime); put("dur", durationMs); put("w", width); put("h", height)
+}
+
+internal fun mediaFromJson(c: JSONObject): Media = Media(
+    uri = Uri.parse(c.getString("uri")), isVideo = c.getBoolean("v"),
+    folder = c.getString("folder"), date = c.getLong("date"), size = c.getLong("size"),
+    name = c.optString("n"), relPath = c.optString("rel"), mime = c.optString("mime"),
+    durationMs = c.optLong("dur"), width = c.optInt("w"), height = c.optInt("h")
+)
+
 object AlbumCache {
     private const val FILE = "albums_cache.json"
 

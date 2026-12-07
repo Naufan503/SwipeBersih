@@ -69,7 +69,16 @@ fun App() {
     val store = remember { Store(context) }
     val scope = rememberCoroutineScope()
 
-    var all by remember { mutableStateOf<List<Media>?>(null) }
+    val pick = LocalPick.current
+    // Sesi terakhir: kalau app ditutup saat berada di dalam sebuah folder album, buka lagi folder itu.
+    // Selain itu (Foto & Video, Favorit, daftar Album, Erase) = tampilan default Foto & Video. Mode pilih selalu default.
+    val restoreFolder = remember { if (pick == null) store.lastFolder else null }
+    // Snapshot layar pertama dari sesi sebelumnya (file kecil di disk): layar tampil tanpa menunggu MediaStore
+    val snapshot = remember { if (pick == null) StartSnapshot.load(context) else null }
+    var all by remember {
+        startLog("App dikomposisi, snapshot=${snapshot != null}")
+        mutableStateOf<List<Media>?>(snapshot?.initialList(restoreFolder))
+    }
     // false = baru sebagian (cold start: media terbaru + favorit + folder terakhir); true = seluruh MediaStore sudah dimuat
     var fullLoaded by remember { mutableStateOf(false) }
     var erased by remember { mutableStateOf(store.erased()) }
@@ -80,7 +89,6 @@ fun App() {
     // Mode select tiap layar disimpan di sini: membuka preview (layar penuh) tidak menghapus ceklis yang sudah dipilih
     val selections = remember { HashMap<String, SelectionState>() }
     // Mode pilih untuk app lain: mode select selalu aktif dan satu pilihan dipakai bersama semua tab
-    val pick = LocalPick.current
     val pickSel = remember {
         SelectionState().also { st ->
             if (pick != null) {
@@ -101,9 +109,6 @@ fun App() {
     var favs by remember { mutableStateOf(store.favs()) }
     var albumSort by remember { mutableStateOf(runCatching { AlbumSort.valueOf(store.albumListSort) }.getOrDefault(AlbumSort.NEWEST)) }
     val albumColsF = remember { mutableFloatStateOf(4f) }
-    // Sesi terakhir: kalau app ditutup saat berada di dalam sebuah folder album, buka lagi folder itu.
-    // Selain itu (Foto & Video, Favorit, daftar Album, Erase) = tampilan default Foto & Video. Mode pilih selalu default.
-    val restoreFolder = remember { if (pick == null) store.lastFolder else null }
     var tab by remember { mutableStateOf(if (restoreFolder != null) HomeTab.ALBUM else HomeTab.MEDIA) }
     var filter by remember { mutableStateOf(MediaFilter.ALL) }
     var mediaSep by remember { mutableStateOf(store.mediaSeparators) }
@@ -161,15 +166,22 @@ fun App() {
     // 1) query kecil (beberapa ratus baris) -> layar langsung tampil dengan thumbnail yang siap di-scroll
     // 2) setelah layar pertama tergambar, baru seluruh media dimuat di latar belakang dan menggantikan daftar sebagian
     LaunchedEffect(Unit) {
-        val quick = withContext(Dispatchers.IO) { loadMediaQuick(context, QuickCount, restoreFolder, store.favs()) }
-        if (quick.isNotEmpty()) {
-            all = quick
+        // Tanpa snapshot (peluncuran pertama) atau snapshot bukan untuk folder yang dipulihkan: query kecil dulu
+        val needQuick = snapshot == null || (restoreFolder != null && snapshot.folder != restoreFolder)
+        if (needQuick) {
+            val quick = withContext(Dispatchers.IO) { loadMediaQuick(context, QuickCount, restoreFolder, store.favs()) }
+            if (quick.isNotEmpty()) all = quick
+            startLog("query kecil selesai: ${quick.size}")
+        }
+        if (all != null) {
             // beri waktu layar pertama tergambar sebelum pekerjaan berat dimulai
             withFrameNanos { }
             withFrameNanos { }
+            startLog("layar pertama tergambar")
             delay(250)
         }
         val full = withContext(Dispatchers.IO) { loadMedia(context) }
+        startLog("daftar lengkap dimuat: ${full.size}")
         // Folder terakhir sudah tidak ada / kosong: arahkan ke tampilan default
         if (restoreFolder != null && full.none { it.folder == restoreFolder && it.key !in erased }) {
             album = null
@@ -371,6 +383,20 @@ fun App() {
     }
     LaunchedEffect(albums, fullLoaded, filter) {
         if (fullLoaded && filter == MediaFilter.ALL && pick == null) withContext(Dispatchers.IO) { AlbumCache.save(context, albums) }
+    }
+    // Simpan snapshot layar pertama untuk sesi berikutnya (setelah perubahan tenang 1,5 detik)
+    LaunchedEffect(sortedAll, favs, tab, album, fullLoaded) {
+        if (!fullLoaded || pick != null) return@LaunchedEffect
+        delay(1500)
+        val folderName = if (tab == HomeTab.ALBUM) album else null
+        withContext(Dispatchers.IO) {
+            StartSnapshot.save(context, StartSnapshot(
+                recent = sortedAll.take(QuickCount),
+                favs = sortedAll.filter { it.key in favs }.take(QuickCount),
+                folder = folderName,
+                folderItems = if (folderName == null) emptyList() else sortedAll.filter { it.folder == folderName }.take(QuickCount)
+            ))
+        }
     }
 
     BackHandler(enabled = tab == HomeTab.ALBUM && album != null) { album = null }

@@ -303,17 +303,28 @@ Folder `app/src/main/java/com/swipebersih/app/`
 | `FileOps.kt` | Salin, pindah, bagikan |
 | `Info.kt` | Info media (EXIF, resolusi, durasi) |
 | `AlbumCache.kt` | Cache ringkasan album di disk, supaya tab Album langsung tampil saat cold start |
+| `StartSnapshot.kt` | Snapshot layar pertama di disk + log waktu start (`PilahStart`) |
 
 </details>
 
 ## Cold start
 
-App tidak memuat semua media sebelum tampil. Urutannya: (1) query kecil: 150 media
-terbaru, favorit, dan isi folder terakhir, layar langsung tampil; (2) daftar album
-dari cache sesi sebelumnya; (3) setelah layar tampil, seluruh media dimuat di
-latar belakang lalu menggantikan daftar sebagian; (4) thumbnail mini dibuat paling
-akhir. Yang disimpan untuk sesi berikutnya hanya folder album yang sedang dibuka;
-selain itu app membuka tampilan default Foto & Video.
+Layar pertama tidak menunggu MediaStore. Urutannya: (1) `StartSnapshot` (file kecil di
+disk dari sesi sebelumnya: media terbaru, favorit, isi folder terakhir) dibaca langsung,
+layar tampil seketika; daftar album dari `AlbumCache`; (2) setelah layar tergambar,
+seluruh media dimuat di latar belakang lalu menggantikan daftar sebagian; (3) thumbnail
+mini dibuat paling akhir. Tanpa snapshot (peluncuran pertama) dipakai query kecil
+(150 terbaru + favorit + folder terakhir). Yang disimpan untuk sesi berikutnya: folder
+album yang sedang dibuka (selain itu app membuka Foto & Video). Waktu tiap tahap bisa
+dilihat di logcat dengan filter tag `PilahStart`.
+
+## Tanda tangan APK
+
+Kunci tanda tangan tidak ada di repo. Build GitHub memakainya dari Secrets
+(`PILAH_KEYSTORE_BASE64`, `PILAH_KEYSTORE_PASSWORD`, `PILAH_KEY_ALIAS`, `PILAH_KEY_PASSWORD`)
+supaya APK bisa diperbarui tanpa uninstall. Fork atau build lokal tanpa secret itu otomatis
+memakai kunci debug bawaan Android, jadi tetap bisa dibuild dan dimodifikasi; untuk update
+tanpa uninstall, buat keystore sendiri dan isi Secrets yang sama di fork masing-masing.
 
 ## Status
 

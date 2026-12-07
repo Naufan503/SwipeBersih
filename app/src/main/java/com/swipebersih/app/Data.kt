@@ -50,6 +50,8 @@ enum class Sort(val label: String) {
 
 /** Jumlah media terbaru yang dimuat lebih dulu saat app baru dibuka (cukup untuk beberapa layar grid). */
 const val QuickCount = 150
+/** Batas favorit yang dicari lewat query kecil (tiap 400 id = satu query MediaStore tambahan; yang lain menyusul di daftar lengkap). */
+const val FavQuickCap = 150
 
 private val imagesUri: Uri get() = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
 private val videosUri: Uri get() = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -151,7 +153,7 @@ fun loadMediaQuick(context: Context, count: Int, folder: String?, favKeys: Set<S
     if (favKeys.isNotEmpty()) {
         val imageIds = ArrayList<Long>()
         val videoIds = ArrayList<Long>()
-        for (k in favKeys) {
+        for (k in favKeys.take(FavQuickCap)) {
             val id = runCatching { ContentUris.parseId(Uri.parse(k)) }.getOrNull() ?: continue
             if (k.contains("/video/")) videoIds += id else imageIds += id
         }

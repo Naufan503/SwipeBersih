@@ -22,6 +22,10 @@ import coil.decode.VideoFrameDecoder
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        startLog("onCreate")
+        // Mulai membaca file pengaturan (daftar keep/erase/favorit bisa besar) di thread lain selagi UI disiapkan
+        getSharedPreferences("marks", MODE_PRIVATE)
+        getSharedPreferences("preview_rot", MODE_PRIVATE)
         Coil.setImageLoader(
             ImageLoader.Builder(applicationContext)
                 .components { add(VideoFrameDecoder.Factory()) }
