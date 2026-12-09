@@ -26,6 +26,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Scale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
@@ -50,14 +52,21 @@ class ZoomInfo(
     val rotation: () -> Float = { 0f }
 )
 
-/** Sisi tile (piksel bitmap hasil dekode). */
-private const val TILE = 512
+/**
+ * Sisi tile (piksel bitmap hasil dekode). Kecil sengaja: tile 512 pada foto 8000x4000 yang di-zoom 2x mencakup
+ * 2048 piksel foto, sehingga foto hanya terbagi ~4 bagian besar yang muncul satu per satu (garis potong di tengah).
+ * Tile 256 membuat potongan 4x lebih kecil, didekode lebih cepat, dan munculnya halus.
+ */
+private const val TILE = 256
+
+/** Sisi terpanjang lapisan gambaran-umum (seluruh foto, resolusi menengah) yang jadi alas di bawah tile. */
+private const val OVERVIEW_PX = 2560
 
 /** Di bawah skala ini cukup lapisan dasar (sebesar layar); tile baru dipakai saat di-zoom. */
 private const val ZOOM_MIN = 1.02f
 
-/** Maksimum tile di memori (~1 MB per tile). */
-private const val MAX_TILES = 56
+/** Maksimum tile di memori (~0,25 MB per tile, jadi sekitar 50 MB). */
+private const val MAX_TILES = 200
 
 /** Foto web: ukurannya tidak diketahui sebelum diunduh, jadi tetap dimuat besar (4608^2 x 4 byte = 85 MB, aman). */
 private const val WebPhotoPx = 4608
@@ -93,6 +102,14 @@ private class TileSource(
         val bmp = decoder.decodeRegion(raw, o) ?: return null
         if (rot == 0) bmp
         else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot.toFloat()) }, true)
+    }
+
+    /** Seluruh foto dalam resolusi menengah (sisi terpanjang <= [maxSide]); null jika foto sudah kecil. */
+    fun decodeOverview(maxSide: Int): Bitmap? {
+        var sample = 1
+        while (max(ow, oh) / sample > maxSide) sample *= 2
+        if (sample == 1) return null
+        return decode(0, 0, ow, oh, sample)
     }
 
     fun close() = synchronized(this) {
@@ -172,11 +189,13 @@ private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {
     val tiles = remember(uri) { mutableStateMapOf<TileKey, ImageBitmap>() }
     var src by remember(uri) { mutableStateOf<TileSource?>(null) }
     var failed by remember(uri) { mutableStateOf(false) }
+    var overview by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
     val want by remember(uri) { derivedStateOf { zoom.scale() > ZOOM_MIN } }
 
-    // Buka pembaca hanya saat pertama kali di-zoom
+    // Buka pembaca (hanya baca header, murah) sebentar setelah foto tampil, supaya zoom pertama tidak menunggu
     LaunchedEffect(uri, want) {
-        if (!want || src != null || failed) return@LaunchedEffect
+        if (src != null || failed) return@LaunchedEffect
+        if (!want) delay(350)
         var opened: TileSource? = null
         try {
             withContext(Dispatchers.IO) { opened = TileSource.open(context, uri) }
@@ -193,8 +212,18 @@ private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {
             val s = src
             src = null
             tiles.clear()
+            overview = null
             if (s != null) Thread { s.close() }.start()
         }
+    }
+
+    // Gambaran-umum: seluruh foto sekali dekode (resolusi menengah) sebagai alas, jadi bagian yang tilenya
+    // belum selesai tidak jatuh ke lapisan dasar yang buram dan tidak ada "lubang" di antara tile tajam.
+    LaunchedEffect(src, want) {
+        val s = src ?: return@LaunchedEffect
+        if (!want || overview != null) return@LaunchedEffect
+        val bmp = withContext(Dispatchers.IO) { runCatching { s.decodeOverview(OVERVIEW_PX) }.getOrNull() }
+        if (bmp != null) overview = bmp.asImageBitmap()
     }
 
     // Rencana tile mengikuti zoom/geser; hanya tile yang terlihat yang didekode
@@ -216,8 +245,10 @@ private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {
                 val neededSet = needed.toHashSet()
                 for (k in needed) {
                     if (k in tiles) continue
-                    val bmp = withContext(Dispatchers.IO) {
-                        ensureActive()
+                    currentCoroutineContext().ensureActive()
+                    // NonCancellable: dekode yang sudah jalan tidak dibuang saat rencana berubah karena geser/cubit
+                    // (dulu hasilnya hilang dan tile besar tak pernah selesai kalau layar terus digeser)
+                    val bmp = withContext(Dispatchers.IO + NonCancellable) {
                         val t = TILE * k.sample
                         val l = k.tx * t
                         val tp = k.ty * t
@@ -239,12 +270,21 @@ private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {
 
     Canvas(Modifier.fillMaxSize()) {
         val s = src ?: return@Canvas
-        if (tiles.isEmpty()) return@Canvas
+        val ov = overview
+        if (tiles.isEmpty() && ov == null) return@Canvas
         val ow = s.ow.toFloat()
         val oh = s.oh.toFloat()
         val k = min(size.width / ow, size.height / oh)
         val fx = (size.width - ow * k) / 2f
         val fy = (size.height - oh * k) / 2f
+        if (ov != null) {
+            drawImage(
+                ov, IntOffset.Zero, IntSize(ov.width, ov.height),
+                IntOffset(floor(fx).toInt(), floor(fy).toInt()),
+                IntSize(max(ceil(ow * k).toInt(), 1), max(ceil(oh * k).toInt(), 1)),
+                filterQuality = FilterQuality.Low
+            )
+        }
         // tingkat kasar digambar dulu, tingkat halus di atasnya
         for ((key, img) in tiles.entries.sortedByDescending { it.key.sample }) {
             val t = TILE * key.sample
@@ -259,7 +299,7 @@ private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {
             drawImage(
                 img, IntOffset.Zero, IntSize(img.width, img.height),
                 IntOffset(left, top), IntSize(max(right - left, 1), max(bottom - top, 1)),
-                filterQuality = FilterQuality.Medium
+                filterQuality = FilterQuality.Low
             )
         }
     }
@@ -309,8 +349,8 @@ private fun makePlan(s: TileSource, w: Int, h: Int, z: ZoomInfo): TilePlan? {
     val ix1 = (maxX - (wf - fw) / 2f) / k0
     val iy0 = (minY - (hf - fh) / 2f) / k0
     val iy1 = (maxY - (hf - fh) / 2f) / k0
-    val mx = (ix1 - ix0) * 0.1f
-    val my = (iy1 - iy0) * 0.1f
+    val mx = (ix1 - ix0) * 0.15f
+    val my = (iy1 - iy0) * 0.15f
     val l = max(ix0 - mx, 0f)
     val r = min(ix1 + mx, ow)
     val t = max(iy0 - my, 0f)
