@@ -772,7 +772,8 @@ private fun MediaPage(
     Box(Modifier.fillMaxSize().then(gesture), Alignment.Center) {
         Box(Modifier.fillMaxSize().then(layer), Alignment.Center) {
             if (m.mayHaveAlpha && m.ratio > 0f) AlphaBackdrop(alphaBg, Modifier.aspectRatio(m.ratio))
-            AsyncImage(m.uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            if (m.isVideo) AsyncImage(m.uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            else FullResImage(m.uri, Modifier.fillMaxSize(), zoom = ZoomInfo({ scale }, { offset }, { rotDeg }))
             if (m.isVideo && active) VideoSurface(player, m.ratio)
         }
         if (m.isVideo && seekSide != 0) {

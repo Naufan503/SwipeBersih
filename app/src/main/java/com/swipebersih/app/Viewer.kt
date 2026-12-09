@@ -166,7 +166,7 @@ fun Viewer(media: Media, isFav: Boolean, onZoom: (Boolean) -> Unit, onSwipe: (Bo
             Box(transform.fillMaxSize(), Alignment.Center) {
                 if (player == null) {
                     // Fit: seluruh foto terlihat, tidak ada yang terpotong
-                    AsyncImage(media.uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    FullResImage(media.uri, Modifier.fillMaxSize(), zoom = ZoomInfo({ scale }, { offset }))
                 } else {
                     VideoSurface(player)
                 }

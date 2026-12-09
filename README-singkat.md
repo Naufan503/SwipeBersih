@@ -20,7 +20,7 @@ Aplikasi Android buat beresin foto dan video dengan cepat, satu tangan, tanpa ta
 - 🎬 **Pemutar video bagus.** Kecepatan 0,25x sampai 3x, ketuk dua kali untuk maju atau mundur, mode landscape, ulang satu video atau satu folder
 - ☑️ **Pilih banyak.** Ketuk, tahan, atau geser untuk memilih, lalu salin, pindah, favorit, atau erase sekaligus
 - 📁 **Album dan Favorit.** Urutkan, salin, dan pindah antar folder
-- 🔒 **Privat.** Tanpa izin internet, semua terjadi di HP kamu
+- 🔒 **Privat.** Memilah dan galeri terjadi di HP kamu; internet hanya dipakai saat membuka dan mengunduh link web lewat "Buka dengan"
 
 ## Kenapa bukan galeri bawaan HP aja?
 
@@ -28,7 +28,7 @@ Galeri bawaan biasanya dibuat serba bisa: ada akun, cloud, dan fitur AI. Pilah s
 
 | | Galeri bawaan / aplikasi foto umum | **Pilah** |
 |---|---|---|
-| **Internet** | Banyak fitur butuh internet atau akun, misalnya edit AI di Galeri Samsung butuh akun Samsung dan koneksi ([Samsung](https://www.samsung.com/us/support/answer/ANS10000934)) | **Tanpa izin internet.** Tidak ada kode yang bisa mengirim fotomu keluar |
+| **Internet** | Banyak fitur butuh internet atau akun, misalnya edit AI di Galeri Samsung butuh akun Samsung dan koneksi ([Samsung](https://www.samsung.com/us/support/answer/ANS10000934)) | **Internet hanya untuk membuka dan mengunduh link web.** Fotomu di galeri tidak dikirim ke mana pun |
 | **Data kamu** | Google Foto memakai foto, label wajah, dan info akun untuk fitur Gemini ([Google](https://support.google.com/photos/answer/15344015)) | Foto dan tanda Keep/Erase **tinggal di HP**, tanpa akun, tanpa analitik |
 | **Iklan dan rekomendasi** | HP Xiaomi punya iklan dan rekomendasi di sejumlah aplikasi sistem yang harus dimatikan manual ([Engadget](https://engadget.com/2284023/xiaomi-phone-why-so-many-ads)) | **Tanpa iklan**, tanpa akun, tanpa langganan |
 | **Fitur** | Penuh fitur AI, album otomatis, cloud | **Sederhana dan ringan.** Fokus: pilah, lihat, rapikan. **Tanpa AI** |

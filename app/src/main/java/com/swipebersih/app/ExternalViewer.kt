@@ -3,6 +3,7 @@ package com.swipebersih.app
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -12,6 +13,9 @@ import android.widget.Toast
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -38,6 +42,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -181,8 +186,8 @@ fun ExternalViewer(media: ExternalMedia, onClose: () -> Unit) {
 private fun ExternalPhoto(uri: Uri) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
-    AsyncImage(
-        uri, null,
+    FullResImage(
+        uri,
         Modifier.fillMaxSize()
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
@@ -191,25 +196,6 @@ private fun ExternalPhoto(uri: Uri) {
                 }
             }
             .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
-        contentScale = ContentScale.Fit
+        zoom = ZoomInfo({ scale }, { offset })
     )
-}
-
-@Composable
-private fun ExternalVideo(uri: Uri) {
-    val context = LocalContext.current
-    val player = remember {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(uri))
-            repeatMode = Player.REPEAT_MODE_ONE
-            prepare()
-            playWhenReady = true
-        }
-    }
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { VideoSurface(player) }
-        VideoControls(player, visible = true)
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.pause() }
-    DisposableEffect(player) { onDispose { player.release() } }
 }

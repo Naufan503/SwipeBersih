@@ -12,7 +12,6 @@ Pilah cepat dengan satu tangan, tinjau dulu, baru hapus permanen.
 ![Android](https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-UI-4285F4?logo=jetpackcompose&logoColor=white)
-![Tanpa internet](https://img.shields.io/badge/internet-tidak%20dipakai-444)
 ![Lisensi](https://img.shields.io/badge/lisensi-MIT-blue)
 
 </div>
@@ -267,11 +266,12 @@ kosong. Menghapus data aplikasi menghapus cache ini dan dibuat ulang otomatis.
 
 ## Privasi dan izin
 
-Aplikasi **tidak meminta izin internet**. Semua proses terjadi di perangkatmu.
-Tanda Keep, Erase, dan Favorit disimpan lokal di perangkat.
+Memilah, menandai, dan melihat galeri terjadi di perangkatmu. Tanda Keep, Erase, dan Favorit disimpan lokal di perangkat.
+Izin internet hanya dipakai saat kamu membuka link foto atau video web lewat "Buka dengan" Pilah, untuk menampilkan dan mengunduhnya ke folder Download.
 
 | Izin | Untuk apa |
 |---|---|
+| `INTERNET` | Menampilkan dan mengunduh foto / video dari link web yang dibuka lewat "Buka dengan" |
 | `READ_MEDIA_IMAGES` | Membaca foto |
 | `READ_MEDIA_VIDEO` | Membaca video |
 | `READ_MEDIA_VISUAL_USER_SELECTED` | Akses sebagian media (Android 14+) |
@@ -299,6 +299,7 @@ Folder `app/src/main/java/com/swipebersih/app/`
 | `Swipe.kt` | Mode swipe Keep/Erase |
 | `Viewer.kt` | Zoom dan video untuk mode swipe |
 | `FullViewer.kt` | Penampil layar penuh |
+| `ExternalViewer.kt` | Penampil "Buka dengan" dari app lain + tombol Download ke folder Download |
 | `TrashScreen.kt` | Tab Erase (EraseTab): grid seperti tab utama, restore, hapus permanen, urutan |
 | `FileOps.kt` | Salin, pindah, bagikan |
 | `Info.kt` | Info media (EXIF, resolusi, durasi) |
