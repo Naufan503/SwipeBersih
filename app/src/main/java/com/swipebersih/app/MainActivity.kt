@@ -43,6 +43,16 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+        // Dibuka app lain lewat "Buka dengan" (ACTION_VIEW): tampilkan media itu saja, dengan tombol Download
+        val external = if (spec == null) parseExternalView(this, intent) else null
+        if (external != null) {
+            setContent {
+                MaterialTheme(colorScheme = darkColorScheme()) {
+                    Surface(Modifier.fillMaxSize()) { ExternalViewer(external) { finish() } }
+                }
+            }
+            return
+        }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 CompositionLocalProvider(LocalPick provides pick) {

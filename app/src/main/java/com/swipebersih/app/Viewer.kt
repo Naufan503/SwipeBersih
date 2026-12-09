@@ -204,7 +204,7 @@ fun Viewer(media: Media, isFav: Boolean, onZoom: (Boolean) -> Unit, onSwipe: (Bo
 }
 
 @Composable
-private fun VideoSurface(player: ExoPlayer) {
+internal fun VideoSurface(player: ExoPlayer) {
     var ratio by remember { mutableFloatStateOf(0f) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -224,7 +224,7 @@ private fun VideoSurface(player: ExoPlayer) {
 }
 
 @Composable
-private fun VideoControls(player: ExoPlayer, visible: Boolean) {
+internal fun VideoControls(player: ExoPlayer, visible: Boolean) {
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(true) }
