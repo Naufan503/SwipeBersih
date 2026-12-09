@@ -18,6 +18,7 @@ import kotlin.math.min
 import kotlin.math.sqrt
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -243,7 +244,7 @@ private fun ExternalVideo(uri: Uri) {
         Box(
             Modifier.weight(1f).fillMaxWidth()
                 .pointerInput(player) {
-                    androidx.compose.foundation.gestures.detectTapGestures {
+                    detectTapGestures {
                         player.playWhenReady = !player.playWhenReady
                     }
                 },
