@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -198,4 +200,76 @@ private fun ExternalPhoto(uri: Uri) {
             .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
         zoom = ZoomInfo({ scale }, { offset })
     )
+}
+
+/** Pemutar video untuk media yang dibuka dari app lain: ketuk = putar/jeda, slider di bawah untuk geser. */
+@Composable
+private fun ExternalVideo(uri: Uri) {
+    val context = LocalContext.current
+    val player = remember(uri) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(uri))
+            repeatMode = Player.REPEAT_MODE_ONE
+            playWhenReady = true
+            prepare()
+        }
+    }
+    var ratio by remember(uri) { mutableFloatStateOf(0f) }
+    var playing by remember(uri) { mutableStateOf(true) }
+    var position by remember(uri) { mutableLongStateOf(0L) }
+    var duration by remember(uri) { mutableLongStateOf(0L) }
+    var drag by remember(uri) { mutableStateOf<Float?>(null) }
+
+    DisposableEffect(player) {
+        val l = object : Player.Listener {
+            override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) {
+                if (v.height > 0) ratio = v.width * v.pixelWidthHeightRatio / v.height
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+        }
+        player.addListener(l)
+        onDispose { player.removeListener(l); player.release() }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.pause() }
+    LaunchedEffect(player) {
+        while (true) {
+            position = player.currentPosition
+            duration = player.duration.coerceAtLeast(0L)
+            kotlinx.coroutines.delay(200)
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.weight(1f).fillMaxWidth()
+                .pointerInput(player) {
+                    androidx.compose.foundation.gestures.detectTapGestures {
+                        player.playWhenReady = !player.playWhenReady
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx -> android.view.TextureView(ctx).also { player.setVideoTextureView(it) } },
+                onRelease = { player.clearVideoTextureView(it) },
+                modifier = if (ratio > 0f) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize()
+            )
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { player.playWhenReady = !player.playWhenReady }) {
+                Icon(
+                    if (playing) Icons.Default.Pause
+                    else Icons.Default.PlayArrow,
+                    "Play/pause", tint = Color.White
+                )
+            }
+            Slider(
+                value = (drag ?: position.toFloat()).coerceAtMost(duration.coerceAtLeast(1L).toFloat()),
+                onValueChange = { drag = it; player.seekTo(it.toLong()) },
+                onValueChangeFinished = { drag?.let { position = it.toLong() }; drag = null },
+                valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
 }
