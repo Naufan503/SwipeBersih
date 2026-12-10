@@ -67,6 +67,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.size.Scale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -163,6 +166,32 @@ fun FullViewer(
     var alphaBg by remember { mutableIntStateOf(store.alphaBg) }
     val undoStack = remember { mutableStateListOf<String>() }
     val rotations = remember { mutableStateMapOf<String, Int>() }
+    val sharedZoom = remember { SharedZoom() }
+
+    // Foto burst kamera yang berurutan di daftar; yang sedang tampil menentukan deretan foto di bawah
+    val runs = remember(visible, restoreMode) { if (restoreMode) emptyList() else burstRuns(visible) }
+    val curRun = runs.firstOrNull { pagerState.currentPage in it }
+    val burstIdx = remember(curRun, visible) { curRun?.let { burstOrder(visible, it) } }
+    val burstItems = remember(burstIdx, visible) { burstIdx?.map { visible[it] } }
+    val burstSel = burstIdx?.indexOf(pagerState.currentPage) ?: -1
+    // semua foto burst dirender di muka (cache gambar sebesar layar) supaya berpindah tidak menunggu pemuatan
+    LaunchedEffect(burstItems) {
+        val items = burstItems ?: return@LaunchedEffect
+        val dm = context.resources.displayMetrics
+        for (m in items) {
+            context.imageLoader.enqueue(
+                ImageRequest.Builder(context).data(m.uri)
+                    .size(dm.widthPixels, dm.heightPixels).scale(Scale.FIT).build()
+            )
+        }
+    }
+    // zoom dipertahankan selama masih di burst yang sama; keluar dari burst = reset
+    val lastRun = remember { intArrayOf(-2) }
+    LaunchedEffect(pagerState.settledPage, runs) {
+        val r = runs.indexOfFirst { pagerState.settledPage in it }
+        if (r < 0 || r != lastRun[0]) sharedZoom.reset()
+        lastRun[0] = r
+    }
 
     val current = visible.getOrNull(pagerState.currentPage)
     val settledKey = visible.getOrNull(pagerState.settledPage)?.key
@@ -329,6 +358,8 @@ fun FullViewer(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
                 pageSpacing = 8.dp,
+                // di dalam burst, halaman di sekitar sudah dirender sebelum digeser ke sana
+                beyondViewportPageCount = if (curRun != null) 3 else 0,
                 // video hanya bisa digeser saat UI tampil (potret dan landscape sama)
                 userScrollEnabled = !zoomed && (uiVisible || !isVideo),
                 key = { visible.getOrNull(it)?.key ?: it }
@@ -341,6 +372,9 @@ fun FullViewer(
                         player = player,
                         alignCenter = alignCenter,
                         alphaBg = alphaBg,
+                        shared = sharedZoom,
+                        // wilayah resolusi penuh (saat di-zoom) hanya untuk halaman yang sedang dan tepat di sebelahnya
+                        near = abs(page - pagerState.currentPage) <= 1,
                         savedRot = rotations[m.key] ?: store.rotation(m.key),
                         onRotated = { deg -> rotations[m.key] = deg; store.setRotation(m.key, deg) },
                         onTap = { uiVisible = !uiVisible; touch++ },
@@ -478,6 +512,19 @@ fun FullViewer(
                         )
                 ) {
                     if (!land) {
+                        if (burstItems != null) {
+                            key(burstItems.first().key) {
+                                BurstStrip(
+                                    items = burstItems, selected = burstSel,
+                                    onPick = { i ->
+                                        val target = burstIdx?.getOrNull(i)
+                                        if (target != null) scope.launch { pagerState.scrollToPage(target) }
+                                        touch++
+                                    },
+                                    modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
+                                )
+                            }
+                        }
                         if (isVideo) VideoOptions(
                             vertical = false, player = player,
                             muted = muted, onMute = { muted = !muted; touch++ },
@@ -508,6 +555,16 @@ fun FullViewer(
         }
         infoMedia?.let { InfoDialog(it) { infoMedia = null } }
     }
+}
+
+/**
+ * Zoom + geser yang dipakai bersama semua halaman penampil: berpindah antar foto satu burst mempertahankan zoom dan
+ * posisinya (untuk membandingkan ketajaman bagian yang sama). Direset saat berpindah ke luar burst.
+ */
+private class SharedZoom {
+    val scale = mutableFloatStateOf(1f)
+    val offset = mutableStateOf(Offset.Zero)
+    fun reset() { scale.floatValue = 1f; offset.value = Offset.Zero }
 }
 
 private data class SafePad(val l: Dp, val t: Dp, val r: Dp, val b: Dp) {
@@ -576,14 +633,16 @@ private fun MediaPage(
     player: ExoPlayer,
     alignCenter: Boolean,
     alphaBg: Int,
+    shared: SharedZoom,
+    near: Boolean,
     savedRot: Int,
     onRotated: (Int) -> Unit,
     onTap: () -> Unit,
     onZoomed: (Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    var scale by shared.scale
+    var offset by shared.offset
     var rotDeg by remember { mutableFloatStateOf(savedRot.toFloat()) }
     val allowRotate = !m.isVideo
     val tapCb by rememberUpdatedState(onTap)
@@ -629,9 +688,6 @@ private fun MediaPage(
     LaunchedEffect(alignCenter) { if (alignCenter && m.isVideo) offset = Offset.Zero }
 
     LaunchedEffect(isZoomed, active) { if (active) zoomCb(isZoomed) }
-    LaunchedEffect(active) {
-        if (!active) { scale = 1f; offset = Offset.Zero }
-    }
 
     val tapModifier = if (m.isVideo) {
         Modifier.pointerInput(Unit) {
@@ -773,7 +829,10 @@ private fun MediaPage(
         Box(Modifier.fillMaxSize().then(layer), Alignment.Center) {
             if (m.mayHaveAlpha && m.ratio > 0f) AlphaBackdrop(alphaBg, Modifier.aspectRatio(m.ratio))
             if (m.isVideo) AsyncImage(m.uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            else FullResImage(m.uri, Modifier.fillMaxSize(), zoom = ZoomInfo({ scale }, { offset }, { rotDeg }))
+            else FullResImage(
+                m.uri, Modifier.fillMaxSize(),
+                zoom = if (near) ZoomInfo({ scale }, { offset }, { rotDeg }) else null
+            )
             if (m.isVideo && active) VideoSurface(player, m.ratio)
         }
         if (m.isVideo && seekSide != 0) {

@@ -108,7 +108,7 @@ internal sealed interface Cell
 internal data class HeaderCell(val label: String, val id: String) : Cell
 internal data class TileCell(val m: Media) : Cell
 /** Beberapa media erase yang berdekatan, dilipat jadi satu tile (ketuk untuk membuka, ketuk dua kali untuk melipat lagi). */
-internal data class GroupCell(val id: String, val members: List<Media>) : Cell
+internal data class GroupCell(val id: String, val members: List<Media>, val burst: Boolean = false) : Cell
 
 internal class Grouped(val cells: List<Cell>, val groupOf: Map<String, String>)
 
@@ -136,6 +136,35 @@ internal fun groupErased(cells: List<Cell>, erased: Set<String>, expanded: Set<S
     }
     flush()
     return Grouped(out, groupOf)
+}
+
+/**
+ * Foto hasil burst kamera yang berurutan (tanpa pembatas tanggal di antaranya, bukan media erase) dilipat jadi satu
+ * [GroupCell] ber-flag burst. Anggota diurutkan menurut waktu pengambilan; yang terakhir jadi sampul dan yang dibuka dulu.
+ */
+internal fun groupBursts(cells: List<Cell>, erased: Set<String>): List<Cell> {
+    val out = ArrayList<Cell>(cells.size)
+    var i = 0
+    while (i < cells.size) {
+        val c = cells[i]
+        if (c !is TileCell || c.m.key in erased) { out += c; i++; continue }
+        var j = i
+        while (j < cells.size) {
+            val x = cells[j]
+            if (x is TileCell && x.m.key !in erased) j++ else break
+        }
+        val seg = (i until j).map { (cells[it] as TileCell).m }
+        var at = 0
+        for (run in burstRuns(seg)) {
+            while (at < run.first) { out += TileCell(seg[at]); at++ }
+            val members = burstOrder(seg, run).map { seg[it] }
+            out += GroupCell("b:" + members.first().key, members, burst = true)
+            at = run.last + 1
+        }
+        while (at < seg.size) { out += TileCell(seg[at]); at++ }
+        i = j
+    }
+    return out
 }
 
 private val DefaultDateOf: (Media) -> Long = { it.date }
@@ -232,6 +261,9 @@ internal class DayGroups(cells: List<Cell>, erasedKeys: Set<String> = emptySet()
             } else if (c is TileCell) {
                 if (c.m.key !in erasedKeys) cur?.add(c.m.key)
                 dayOfCell[i] = if (cur != null) ord else -1
+            } else if (c is GroupCell && c.burst) {
+                c.members.forEach { cur?.add(it.key) }
+                dayOfCell[i] = if (cur != null) ord else -1
             }
         }
     }
@@ -309,8 +341,12 @@ fun MediaGrid(
     val gridItems = remember(items, erasedKeys, coarse) { if (coarse && hasErased) items.filter { it.key !in erasedKeys } else items }
     val baseCells = remember(gridItems, headers, headerFolder, dateOf) { buildCells(gridItems, headers, headerFolder, dateOf) }
     var expanded by remember { mutableStateOf(emptySet<String>()) }
-    val grouped = remember(baseCells, erasedKeys, expanded, coarse) {
-        if (coarse || !hasErased) Grouped(baseCells, emptyMap()) else groupErased(baseCells, erasedKeys, expanded)
+    // foto burst kamera dilipat jadi satu tile (+jumlah); grid rapat tidak melipat apa pun
+    val burstCells = remember(baseCells, erasedKeys, coarse) {
+        if (coarse) baseCells else groupBursts(baseCells, erasedKeys)
+    }
+    val grouped = remember(burstCells, erasedKeys, expanded, coarse) {
+        if (coarse || !hasErased) Grouped(burstCells, emptyMap()) else groupErased(burstCells, erasedKeys, expanded)
     }
     val cells = grouped.cells
     val groupOf = grouped.groupOf
@@ -752,7 +788,7 @@ fun MediaGrid(
                         }
                     }
                 } else if (c is GroupCell) {
-                    val first = c.members[0]
+                    val first = if (c.burst) c.members.last() else c.members[0]
                     val groupSel = c.members.all { it.key in selected }
                     val gframe = if (cols == 1) {
                         Modifier.fillMaxWidth().aspectRatio(if (first.ratio > 0f) first.ratio else 1.5f)
@@ -760,14 +796,19 @@ fun MediaGrid(
                         Modifier.aspectRatio(1f)
                     }
                     fun toggleGroup() {
-                        if (selection.kindErased == false) return // sedang memilih media biasa
+                        // grup erase tidak bisa dipilih saat memilih media biasa; grup burst tidak saat memilih media erase
+                        if (selection.kindErased == c.burst) return
                         val ks = c.members.map { it.key }
                         selection.active = true
                         selection.keys = if (groupSel) selection.keys - ks.toSet() else selection.keys + ks
                     }
                     Box(
                         gframe.combinedClickable(
-                            onClick = { if (selection.active && !showChecks) toggleGroup() else expanded = expanded + c.id },
+                            onClick = {
+                                if (selection.active && !showChecks) toggleGroup()
+                                else if (c.burst) onOpen(first)
+                                else expanded = expanded + c.id
+                            },
                             onLongClick = {
                                 if (!selection.active) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -777,7 +818,15 @@ fun MediaGrid(
                         )
                     ) {
                         Thumb(first, tilePx, Modifier.fillMaxSize())
-                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)), Alignment.Center) {
+                        if (c.burst) {
+                            // burst: foto tidak digelapkan dan tanpa ikon; hanya "+jumlah" dengan garis tepi
+                            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                OutlinedLabel(
+                                    "+${c.members.size}",
+                                    if (cols > 6) MaterialTheme.typography.titleSmall else MaterialTheme.typography.headlineSmall
+                                )
+                            }
+                        } else Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)), Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(Icons.Default.Delete, null, Modifier.size(if (cols > 6) 12.dp else 18.dp), tint = EraseColor)
                                 Text(
@@ -787,13 +836,13 @@ fun MediaGrid(
                             }
                         }
                         if (markKey != null && markBlink.value > 0f && c.members.any { it.key == markKey }) MarkBorder(markBlink.value)
-                        if (selKind == false) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
+                        if (selKind == c.burst) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
                         if (groupSel) {
                             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
                             val r = pos.row[idx]
                             val cc = pos.col[idx]
                             SelectOutline(
-                                RestoreColor,
+                                if (c.burst) SelectBlue else RestoreColor,
                                 !cellSel(pos.index(r - 1, cc)), !cellSel(pos.index(r + 1, cc)),
                                 !cellSel(pos.index(r, cc - 1)), !cellSel(pos.index(r, cc + 1)),
                                 cellSel(pos.index(r, cc + 1)), cellSel(pos.index(r + 1, cc)),
