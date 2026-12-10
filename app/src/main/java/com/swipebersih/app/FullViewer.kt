@@ -364,8 +364,7 @@ fun FullViewer(
                 if (vp != null && m != null) {
                     // foto burst: foto terpilih + tetangganya di dalam burst ikut dirender (disembunyikan) supaya
                     // berganti lewat strip, termasuk saat di-zoom, tidak menunggu pemuatan
-                    val si = vp.members.indexOfFirst { it.key == m.key }
-                    val stack = if (vp.isBurst) vp.members.filterIndexed { i, _ -> abs(i - si) <= 1 } else listOf(m)
+                    val stack = if (vp.isBurst) vp.members else listOf(m)
                     MediaPage(
                         m = m,
                         stack = stack,
@@ -662,6 +661,12 @@ private fun MediaPage(
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var rotDeg by remember(m.key) { mutableFloatStateOf(savedRot.toFloat()) }
+    // Pergantian foto burst tanpa kedip: foto yang tampil sekarang ([shownKey]) tetap terlihat sampai foto tujuan
+    // selesai dimuat ([ready]); hanya foto di sekitar yang dirender, dan wilayah resolusi penuh hanya untuk yang dekat.
+    val ready = remember { mutableStateMapOf<String, Boolean>() }
+    var shownKey by remember { mutableStateOf(m.key) }
+    val showKey = if (ready[m.key] == true) m.key else shownKey
+    LaunchedEffect(showKey) { shownKey = showKey }
     val allowRotate = !m.isVideo
     val tapCb by rememberUpdatedState(onTap)
     val zoomCb by rememberUpdatedState(onZoomed)
@@ -851,9 +856,18 @@ private fun MediaPage(
             if (m.mayHaveAlpha && m.ratio > 0f) AlphaBackdrop(alphaBg, Modifier.aspectRatio(m.ratio))
             if (m.isVideo) AsyncImage(m.uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             else {
-                for (mm in stack) key(mm.key) {
-                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (mm.key == m.key) 1f else 0f }) {
-                        FullResImage(mm.uri, Modifier.fillMaxSize(), zoom = ZoomInfo({ scale }, { offset }, { rotDeg }))
+                val si = stack.indexOfFirst { it.key == m.key }
+                for ((i, mm) in stack.withIndex()) {
+                    if (abs(i - si) > 3 && mm.key != showKey) continue
+                    key(mm.key) {
+                        DisposableEffect(mm.key) { onDispose { ready.remove(mm.key) } }
+                        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (mm.key == showKey) 1f else 0f }) {
+                            FullResImage(
+                                mm.uri, Modifier.fillMaxSize(),
+                                zoom = if (abs(i - si) <= 1 || mm.key == showKey) ZoomInfo({ scale }, { offset }, { rotDeg }) else null,
+                                onReady = { ready[mm.key] = true }
+                            )
+                        }
                     }
                 }
             }

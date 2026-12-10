@@ -160,7 +160,7 @@ private class TileSource(
  * Harus berada di dalam Box yang diberi graphicsLayer(scale, rotasi, translasi) sesuai [zoom].
  */
 @Composable
-fun FullResImage(uri: Uri, modifier: Modifier = Modifier, zoom: ZoomInfo? = null) {
+fun FullResImage(uri: Uri, modifier: Modifier = Modifier, zoom: ZoomInfo? = null, onReady: (() -> Unit)? = null) {
     val context = LocalContext.current
     if (uri.isWeb) {
         var side by remember(uri) { mutableIntStateOf(WebPhotoPx) }
@@ -169,6 +169,7 @@ fun FullResImage(uri: Uri, modifier: Modifier = Modifier, zoom: ZoomInfo? = null
         }
         AsyncImage(
             request, null, modifier, contentScale = ContentScale.Fit,
+            onSuccess = { onReady?.invoke() },
             onError = { if (side > 1024) side /= 2 }
         )
         return
@@ -179,7 +180,10 @@ fun FullResImage(uri: Uri, modifier: Modifier = Modifier, zoom: ZoomInfo? = null
         val request = remember(uri, w, h) {
             ImageRequest.Builder(context).data(uri).size(max(w, 1), max(h, 1)).scale(Scale.FIT).build()
         }
-        AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        AsyncImage(
+            request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
+            onSuccess = { onReady?.invoke() }
+        )
         if (zoom != null && w > 0 && h > 0) TileLayer(uri, w, h, zoom)
     }
 }
