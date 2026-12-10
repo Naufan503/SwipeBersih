@@ -75,6 +75,7 @@ fun FavoriteScreen(
                     leadingIcon = { if (albumView) Icon(Icons.Default.Check, null) else Spacer(Modifier.size(24.dp)) },
                     onClick = { albumView = true; openAlbum = null; gridState.requestScrollToItem(0); store.favAlbumView = true; menu = false }
                 )
+                BurstMenuItem(colsF) { menu = false }
                 HorizontalDivider()
                 DropdownMenuItem(
                     text = { Text("Salin semua ke folder Favorite") }, enabled = !none,

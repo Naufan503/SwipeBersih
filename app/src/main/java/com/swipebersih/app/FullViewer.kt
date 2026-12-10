@@ -149,8 +149,16 @@ fun FullViewer(
         return
     }
 
-    val start = remember { visible.indexOfFirst { it.key == startKey }.coerceAtLeast(0) }
-    val pagerState = rememberPagerState(initialPage = start) { visible.size }
+    // foto burst dilipat jadi satu halaman; picks = foto yang sedang dipilih di tiap halaman burst
+    val pages = remember(visible, restoreMode) { buildPages(visible, restoreMode) }
+    val picks = remember { mutableStateMapOf<String, String>() }
+    val start = remember {
+        val i = pages.indexOfFirst { p -> p.members.any { it.key == startKey } }.coerceAtLeast(0)
+        if (pages[i].isBurst) picks[pages[i].key] = startKey
+        i
+    }
+    val pagerState = rememberPagerState(initialPage = start) { pages.size }
+    fun pageVideo(i: Int): Boolean = pages.getOrNull(i)?.members?.first()?.isVideo == true
 
     var uiVisible by remember { mutableStateOf(true) }
     var zoomed by remember { mutableStateOf(false) }
@@ -166,14 +174,11 @@ fun FullViewer(
     var alphaBg by remember { mutableIntStateOf(store.alphaBg) }
     val undoStack = remember { mutableStateListOf<String>() }
     val rotations = remember { mutableStateMapOf<String, Int>() }
-    val sharedZoom = remember { SharedZoom() }
 
-    // Foto burst kamera yang berurutan di daftar; yang sedang tampil menentukan deretan foto di bawah
-    val runs = remember(visible, restoreMode) { if (restoreMode) emptyList() else burstRuns(visible) }
-    val curRun = runs.firstOrNull { pagerState.currentPage in it }
-    val burstIdx = remember(curRun, visible) { curRun?.let { burstOrder(visible, it) } }
-    val burstItems = remember(burstIdx, visible) { burstIdx?.map { visible[it] } }
-    val burstSel = burstIdx?.indexOf(pagerState.currentPage) ?: -1
+    val curPage = pages.getOrNull(pagerState.currentPage)
+    val current = curPage?.selected(picks)
+    val burstItems = curPage?.members?.takeIf { it.size > 1 }
+    val burstSel = burstItems?.indexOfFirst { it.key == current?.key } ?: -1
     // semua foto burst dirender di muka (cache gambar sebesar layar) supaya berpindah tidak menunggu pemuatan
     LaunchedEffect(burstItems) {
         val items = burstItems ?: return@LaunchedEffect
@@ -185,16 +190,7 @@ fun FullViewer(
             )
         }
     }
-    // zoom dipertahankan selama masih di burst yang sama; keluar dari burst = reset
-    val lastRun = remember { intArrayOf(-2) }
-    LaunchedEffect(pagerState.settledPage, runs) {
-        val r = runs.indexOfFirst { pagerState.settledPage in it }
-        if (r < 0 || r != lastRun[0]) sharedZoom.reset()
-        lastRun[0] = r
-    }
-
-    val current = visible.getOrNull(pagerState.currentPage)
-    val settledKey = visible.getOrNull(pagerState.settledPage)?.key
+    val settledKey = pages.getOrNull(pagerState.settledPage)?.selected(picks)?.key
     LaunchedEffect(settledKey) { settledKey?.let(onPage) }
 
     val player = remember { ExoPlayer.Builder(context).build().apply { playWhenReady = true } }
@@ -231,11 +227,11 @@ fun FullViewer(
     val onEnded = rememberUpdatedState {
         if (repeat == RepeatKind.FOLDER) {
             val cur = pagerState.currentPage
-            val n = visible.size
+            val n = pages.size
             var next = -1
             for (i in 1..n) {
                 val idx = (cur + i) % n
-                if (visible[idx].isVideo) { next = idx; break }
+                if (pageVideo(idx)) { next = idx; break }
             }
             if (next < 0 || next == cur) {
                 player.seekTo(0)
@@ -270,17 +266,17 @@ fun FullViewer(
     }
     // Landscape hanya untuk video: geser ke media berikutnya melompati foto
     var lastVideoPage by remember { mutableIntStateOf(start) }
-    LaunchedEffect(pagerState.settledPage, visible.size) {
+    LaunchedEffect(pagerState.settledPage, pages.size) {
         val p = pagerState.settledPage
-        if (visible.getOrNull(p)?.isVideo == true) {
+        if (pageVideo(p)) {
             lastVideoPage = p
         } else if (orient != 0) {
             val dir = if (p >= lastVideoPage) 1 else -1
             var i = p
-            while (i in visible.indices && !visible[i].isVideo) i += dir
-            if (i in visible.indices) {
+            while (i in pages.indices && !pageVideo(i)) i += dir
+            if (i in pages.indices) {
                 pagerState.scrollToPage(i)
-            } else if (visible.getOrNull(lastVideoPage)?.isVideo == true) {
+            } else if (pageVideo(lastVideoPage)) {
                 pagerState.scrollToPage(lastVideoPage)
             } else {
                 orient = 0
@@ -291,10 +287,11 @@ fun FullViewer(
     // Setelah undo, kembali ke media yang dipulihkan
     // goto baru dikosongkan SETELAH scroll selesai: mengosongkannya dulu mengganti key efek ini dan membatalkan
     // scroll yang sedang jalan (penyebab preview tetap di media saat itu setelah Undo)
-    LaunchedEffect(goto, visible) {
+    LaunchedEffect(goto, pages) {
         val k = goto ?: return@LaunchedEffect
-        val idx = visible.indexOfFirst { it.key == k }
+        val idx = pages.indexOfFirst { p -> p.members.any { it.key == k } }
         if (idx >= 0) {
+            if (pages[idx].isBurst) picks[pages[idx].key] = k
             pagerState.scrollToPage(idx)
             goto = null
         }
@@ -328,8 +325,8 @@ fun FullViewer(
 
     fun videoIndex(dir: Int): Int {
         var i = pagerState.currentPage + dir
-        while (i in visible.indices) {
-            if (visible[i].isVideo) return i
+        while (i in pages.indices) {
+            if (pageVideo(i)) return i
             i += dir
         }
         return -1
@@ -358,23 +355,24 @@ fun FullViewer(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
                 pageSpacing = 8.dp,
-                // di dalam burst, halaman di sekitar sudah dirender sebelum digeser ke sana
-                beyondViewportPageCount = if (curRun != null) 3 else 0,
                 // video hanya bisa digeser saat UI tampil (potret dan landscape sama)
                 userScrollEnabled = !zoomed && (uiVisible || !isVideo),
-                key = { visible.getOrNull(it)?.key ?: it }
+                key = { pages.getOrNull(it)?.key ?: it }
             ) { page ->
-                val m = visible.getOrNull(page)
-                if (m != null) {
+                val vp = pages.getOrNull(page)
+                val m = vp?.selected(picks)
+                if (vp != null && m != null) {
+                    // foto burst: foto terpilih + tetangganya di dalam burst ikut dirender (disembunyikan) supaya
+                    // berganti lewat strip, termasuk saat di-zoom, tidak menunggu pemuatan
+                    val si = vp.members.indexOfFirst { it.key == m.key }
+                    val stack = if (vp.isBurst) vp.members.filterIndexed { i, _ -> abs(i - si) <= 1 } else listOf(m)
                     MediaPage(
                         m = m,
+                        stack = stack,
                         active = pagerState.settledPage == page,
                         player = player,
                         alignCenter = alignCenter,
                         alphaBg = alphaBg,
-                        shared = sharedZoom,
-                        // wilayah resolusi penuh (saat di-zoom) hanya untuk halaman yang sedang dan tepat di sebelahnya
-                        near = abs(page - pagerState.currentPage) <= 1,
                         savedRot = rotations[m.key] ?: store.rotation(m.key),
                         onRotated = { deg -> rotations[m.key] = deg; store.setRotation(m.key, deg) },
                         onTap = { uiVisible = !uiVisible; touch++ },
@@ -512,13 +510,12 @@ fun FullViewer(
                         )
                 ) {
                     if (!land) {
-                        if (burstItems != null) {
-                            key(burstItems.first().key) {
+                        if (burstItems != null && curPage != null) {
+                            key(curPage.key) {
                                 BurstStrip(
                                     items = burstItems, selected = burstSel,
                                     onPick = { i ->
-                                        val target = burstIdx?.getOrNull(i)
-                                        if (target != null) scope.launch { pagerState.scrollToPage(target) }
+                                        burstItems.getOrNull(i)?.let { picks[curPage.key] = it.key }
                                         touch++
                                     },
                                     modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
@@ -558,13 +555,33 @@ fun FullViewer(
 }
 
 /**
- * Zoom + geser yang dipakai bersama semua halaman penampil: berpindah antar foto satu burst mempertahankan zoom dan
- * posisinya (untuk membandingkan ketajaman bagian yang sama). Direset saat berpindah ke luar burst.
+ * Satu halaman penampil. Media biasa = 1 anggota. Foto burst kamera yang berurutan dilipat jadi SATU halaman
+ * ([members] urut menurut waktu ambil): geser foto besar pindah ke media lain, sedangkan pergantian foto di dalam
+ * burst hanya lewat strip di bawah.
  */
-private class SharedZoom {
-    val scale = mutableFloatStateOf(1f)
-    val offset = mutableStateOf(Offset.Zero)
-    fun reset() { scale.floatValue = 1f; offset.value = Offset.Zero }
+private class VPage(val members: List<Media>) {
+    val key: String = "p:" + members.first().key
+    val isBurst: Boolean get() = members.size > 1
+    fun selected(picks: Map<String, String>): Media = members.firstOrNull { it.key == picks[key] } ?: members.last()
+}
+
+private fun buildPages(list: List<Media>, noBurst: Boolean): List<VPage> {
+    val runs = if (noBurst) emptyList() else burstRuns(list)
+    val out = ArrayList<VPage>(list.size)
+    var i = 0
+    var r = 0
+    while (i < list.size) {
+        val run = runs.getOrNull(r)
+        if (run != null && run.first == i) {
+            out += VPage(burstOrder(list, run).map { list[it] })
+            i = run.last + 1
+            r++
+        } else {
+            out += VPage(listOf(list[i]))
+            i++
+        }
+    }
+    return out
 }
 
 private data class SafePad(val l: Dp, val t: Dp, val r: Dp, val b: Dp) {
@@ -629,21 +646,22 @@ private fun ActionIcon(
 @Composable
 private fun MediaPage(
     m: Media,
+    /** Foto yang dirender bersama (foto burst terpilih + tetangganya); hanya [m] yang terlihat. */
+    stack: List<Media>,
     active: Boolean,
     player: ExoPlayer,
     alignCenter: Boolean,
     alphaBg: Int,
-    shared: SharedZoom,
-    near: Boolean,
     savedRot: Int,
     onRotated: (Int) -> Unit,
     onTap: () -> Unit,
     onZoomed: (Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var scale by shared.scale
-    var offset by shared.offset
-    var rotDeg by remember { mutableFloatStateOf(savedRot.toFloat()) }
+    // zoom dan posisi milik halaman: tetap saat foto burst diganti lewat strip, dan hanya berlaku untuk halaman ini
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var rotDeg by remember(m.key) { mutableFloatStateOf(savedRot.toFloat()) }
     val allowRotate = !m.isVideo
     val tapCb by rememberUpdatedState(onTap)
     val zoomCb by rememberUpdatedState(onZoomed)
@@ -688,6 +706,9 @@ private fun MediaPage(
     LaunchedEffect(alignCenter) { if (alignCenter && m.isVideo) offset = Offset.Zero }
 
     LaunchedEffect(isZoomed, active) { if (active) zoomCb(isZoomed) }
+    LaunchedEffect(active) {
+        if (!active) { scale = 1f; offset = Offset.Zero }
+    }
 
     val tapModifier = if (m.isVideo) {
         Modifier.pointerInput(Unit) {
@@ -750,7 +771,7 @@ private fun MediaPage(
     }
 
     val gesture = tapModifier
-        .pointerInput(allowRotate) {
+        .pointerInput(allowRotate, m.key) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
                 var multi = false
@@ -829,10 +850,13 @@ private fun MediaPage(
         Box(Modifier.fillMaxSize().then(layer), Alignment.Center) {
             if (m.mayHaveAlpha && m.ratio > 0f) AlphaBackdrop(alphaBg, Modifier.aspectRatio(m.ratio))
             if (m.isVideo) AsyncImage(m.uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            else FullResImage(
-                m.uri, Modifier.fillMaxSize(),
-                zoom = if (near) ZoomInfo({ scale }, { offset }, { rotDeg }) else null
-            )
+            else {
+                for (mm in stack) key(mm.key) {
+                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (mm.key == m.key) 1f else 0f }) {
+                        FullResImage(mm.uri, Modifier.fillMaxSize(), zoom = ZoomInfo({ scale }, { offset }, { rotDeg }))
+                    }
+                }
+            }
             if (m.isVideo && active) VideoSurface(player, m.ratio)
         }
         if (m.isVideo && seekSide != 0) {

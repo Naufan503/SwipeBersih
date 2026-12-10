@@ -142,7 +142,7 @@ internal fun groupErased(cells: List<Cell>, erased: Set<String>, expanded: Set<S
  * Foto hasil burst kamera yang berurutan (tanpa pembatas tanggal di antaranya, bukan media erase) dilipat jadi satu
  * [GroupCell] ber-flag burst. Anggota diurutkan menurut waktu pengambilan; yang terakhir jadi sampul dan yang dibuka dulu.
  */
-internal fun groupBursts(cells: List<Cell>, erased: Set<String>): List<Cell> {
+internal fun groupBursts(cells: List<Cell>, erased: Set<String>, collapse: Boolean = false): List<Cell> {
     val out = ArrayList<Cell>(cells.size)
     var i = 0
     while (i < cells.size) {
@@ -158,13 +158,27 @@ internal fun groupBursts(cells: List<Cell>, erased: Set<String>): List<Cell> {
         for (run in burstRuns(seg)) {
             while (at < run.first) { out += TileCell(seg[at]); at++ }
             val members = burstOrder(seg, run).map { seg[it] }
-            out += GroupCell("b:" + members.first().key, members, burst = true)
+            // collapse (grid rapat): hanya foto sampul yang tampil sebagai tile biasa, anggota lain disembunyikan
+            out += if (collapse) TileCell(members.last()) else GroupCell("b:" + members.first().key, members, burst = true)
             at = run.last + 1
         }
         while (at < seg.size) { out += TileCell(seg[at]); at++ }
         i = j
     }
     return out
+}
+
+/** Opsi di menu titik tiga: foto burst di grid rapat (7 kolom ke atas) dikelompokkan atau terpecah. */
+@Composable
+internal fun BurstMenuItem(colsF: MutableFloatState, onDone: () -> Unit = {}) {
+    if (colsF.floatValue.roundToInt() <= OpenCols) return
+    val ctx = LocalContext.current
+    val grouped = BurstPrefs.coarseGrouped(ctx)
+    DropdownMenuItem(
+        text = { Text("Kelompokkan foto burst") },
+        leadingIcon = { Checkbox(checked = grouped, onCheckedChange = null) },
+        onClick = { BurstPrefs.setCoarseGrouped(ctx, !grouped); onDone() }
+    )
 }
 
 private val DefaultDateOf: (Media) -> Long = { it.date }
@@ -342,8 +356,11 @@ fun MediaGrid(
     val baseCells = remember(gridItems, headers, headerFolder, dateOf) { buildCells(gridItems, headers, headerFolder, dateOf) }
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     // foto burst kamera dilipat jadi satu tile (+jumlah); grid rapat tidak melipat apa pun
-    val burstCells = remember(baseCells, erasedKeys, coarse) {
-        if (coarse) baseCells else groupBursts(baseCells, erasedKeys)
+    val coarseGrouped = BurstPrefs.coarseGrouped(context)
+    val burstCells = remember(baseCells, erasedKeys, coarse, coarseGrouped) {
+        if (!coarse) groupBursts(baseCells, erasedKeys)
+        else if (coarseGrouped) groupBursts(baseCells, erasedKeys, collapse = true)
+        else baseCells
     }
     val grouped = remember(burstCells, erasedKeys, expanded, coarse) {
         if (coarse || !hasErased) Grouped(burstCells, emptyMap()) else groupErased(burstCells, erasedKeys, expanded)
@@ -1256,6 +1273,7 @@ fun MediaTab(
                         leadingIcon = { Checkbox(checked = separators, onCheckedChange = null, enabled = sort.isByDate()) },
                         onClick = { onSeparators(!separators); menu = false }
                     )
+                    BurstMenuItem(colsF) { menu = false }
                     if (onShowErased != null) {
                         DropdownMenuItem(
                             text = { Text("Tampilkan media erase") },
@@ -1450,6 +1468,7 @@ fun AlbumDetail(
                         leadingIcon = { Checkbox(checked = separators, onCheckedChange = null, enabled = dateSort) },
                         onClick = { separators = !separators; store.albumSeparators = separators }
                     )
+                    BurstMenuItem(colsF) { menu = false }
                     if (onShowErased != null) {
                         DropdownMenuItem(
                             text = { Text("Tampilkan media erase") },

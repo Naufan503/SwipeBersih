@@ -18,10 +18,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.roundToInt
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -131,33 +137,59 @@ internal fun OutlinedLabel(text: String, style: TextStyle, modifier: Modifier = 
 }
 
 /**
+ * Pilihan tampilan burst di grid rapat (7 kolom ke atas): true = satu foto sampul per burst (default),
+ * false = semua foto burst tampil terpisah. Grid biasa (sampai 6 kolom) selalu menampilkan burst sebagai satu tile "+jumlah".
+ */
+internal object BurstPrefs {
+    private var state: MutableState<Boolean>? = null
+
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("marks", Context.MODE_PRIVATE)
+
+    private fun state(context: Context): MutableState<Boolean> =
+        state ?: mutableStateOf(prefs(context).getBoolean("burstCoarse", true)).also { state = it }
+
+    fun coarseGrouped(context: Context): Boolean = state(context).value
+
+    fun setCoarseGrouped(context: Context, v: Boolean) {
+        state(context).value = v
+        prefs(context).edit().putBoolean("burstCoarse", v).apply()
+    }
+}
+
+/**
  * Deretan foto satu burst di penampil. Border di tengah diam (dengan panah ke bawah di atasnya); deretan foto
  * di belakangnya digeser kiri-kanan dan foto yang berada di dalam border langsung jadi foto yang tampil, tanpa animasi.
  * Ukuran setengah dari strip di mode swipe.
  *
- * @param selected indeks di [items] foto yang sedang tampil (dari penampil), -1 jika tidak ada
+ * @param selected indeks di [items] foto yang sedang tampil, -1 jika tidak ada
  * @param onPick dipanggil saat foto di dalam border berganti (karena digeser atau diketuk)
  */
 @Composable
 internal fun BurstStrip(items: List<Media>, selected: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier) {
     val itemSize = 30.dp
-    val state = rememberLazyListState(initialFirstVisibleItemIndex = selected.coerceIn(0, (items.size - 1).coerceAtLeast(0)))
+    val gap = 2.dp
+    val lastIndex = (items.size - 1).coerceAtLeast(0)
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = selected.coerceIn(0, lastIndex))
     val scope = rememberCoroutineScope()
     val pick by rememberUpdatedState(onPick)
     val selectedNow by rememberUpdatedState(selected)
+    val lastNow by rememberUpdatedState(lastIndex)
+    // true selama deretan digeser oleh program (ketuk thumbnail): foto langsung ganti sekali, bukan tiap lewat
+    var moving by remember { mutableStateOf(false) }
+    val stepPx = with(LocalDensity.current) { (itemSize + gap).toPx() }
 
-    // item yang pusatnya paling dekat dengan tengah strip (offset item relatif terhadap awal wadah)
+    // Indeks foto yang tepat di tengah border. Item pertama diberi padding awal setengah lebar, jadi item ke-k ada
+    // di tengah saat (indeks item pertama yang terlihat + sisa geser / lebar satu langkah) = k.
     val centered by remember(state) {
         derivedStateOf {
-            val li = state.layoutInfo
-            val mid = li.viewportSize.width / 2f
-            li.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2f - mid) }?.index ?: -1
+            val frac = state.firstVisibleItemIndex + state.firstVisibleItemScrollOffset / stepPx
+            frac.roundToInt().coerceIn(0, lastNow)
         }
     }
 
     // geser deretan -> foto yang tampil ikut berganti seketika
     LaunchedEffect(state) {
-        snapshotFlow { if (state.isScrollInProgress) centered else -1 }
+        snapshotFlow { if (state.isScrollInProgress && !moving) centered else -1 }
             .distinctUntilChanged()
             .collect { i -> if (i >= 0 && i != selectedNow) pick(i) }
     }
@@ -167,15 +199,10 @@ internal fun BurstStrip(items: List<Media>, selected: Int, onPick: (Int) -> Unit
             .distinctUntilChanged()
             .filter { !it }
             .collect {
-                val i = centered
-                val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i }
-                if (info != null) {
-                    val off = info.offset + info.size / 2f - state.layoutInfo.viewportSize.width / 2f
-                    if (abs(off) > 1f) state.animateScrollToItem(i)
-                }
+                if (state.firstVisibleItemScrollOffset != 0) state.animateScrollToItem(centered)
             }
     }
-    // foto diganti dari luar (geser foto besar): pindahkan deretan ke foto itu
+    // foto diganti dari luar: pindahkan deretan ke foto itu
     LaunchedEffect(selected, items.size) {
         if (selected in items.indices && !state.isScrollInProgress && centered != selected) {
             state.scrollToItem(selected)
@@ -190,13 +217,19 @@ internal fun BurstStrip(items: List<Media>, selected: Int, onPick: (Int) -> Unit
                 LazyRow(
                     state = state,
                     contentPadding = PaddingValues(horizontal = sidePad),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxSize()
                 ) {
                     itemsIndexed(items, key = { _, m -> m.key }) { i, m ->
                         Box(
-                            Modifier.size(itemSize).clickable { scope.launch { state.animateScrollToItem(i) } }
+                            Modifier.size(itemSize).clickable {
+                                moving = true
+                                pick(i)
+                                scope.launch {
+                                    try { state.animateScrollToItem(i) } finally { moving = false }
+                                }
+                            }
                         ) {
                             Thumb(m, 64, Modifier.fillMaxSize())
                         }
