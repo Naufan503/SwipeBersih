@@ -90,7 +90,7 @@ fun Viewer(media: Media, isFav: Boolean, onZoom: (Boolean) -> Unit, onSwipe: (Bo
                                     multi = true
                                     swipe = 0f
                                     swipeY = 0f
-                                    val newScale = (scale * event.calculateZoom()).coerceIn(1f, 6f)
+                                    val newScale = (scale * event.calculateZoom()).coerceIn(1f, 18f)
                                     val center = Offset(size.width / 2f, size.height / 2f)
                                     val focus = event.calculateCentroid(useCurrent = false) - center
                                     // titik di antara dua jari tetap di tempatnya

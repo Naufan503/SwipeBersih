@@ -708,7 +708,7 @@ private fun MediaPage(
                         val zoom = event.calculateZoom()
                         val pan = event.calculatePan()
                         val angle = event.calculateRotation()
-                        val newScale = (scale * zoom).coerceIn(0.6f, 8f)
+                        val newScale = (scale * zoom).coerceIn(0.6f, 24f)
                         val center = Offset(size.width / 2f, size.height / 2f)
                         val focus = event.calculateCentroid(useCurrent = false) - center
                         // titik di antara dua jari tetap di tempatnya

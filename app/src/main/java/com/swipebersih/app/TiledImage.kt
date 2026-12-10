@@ -53,42 +53,26 @@ class ZoomInfo(
     val rotation: () -> Float = { 0f }
 )
 
-/**
- * Sisi tile (piksel bitmap hasil dekode). Kecil sengaja: tile 512 pada foto 8000x4000 yang di-zoom 2x mencakup
- * 2048 piksel foto, sehingga foto hanya terbagi ~4 bagian besar yang muncul satu per satu (garis potong di tengah).
- * Tile 256 membuat potongan 4x lebih kecil, didekode lebih cepat, dan munculnya halus.
- */
-private const val TILE = 256
-
-/**
- * Tepi tambahan (piksel hasil dekode) di sekeliling tiap tile yang ikut didekode lalu dipotong saat digambar.
- * Dekoder JPEG yang memotong wilayah (BitmapRegionDecoder) membuat warna/kecerahan baris-kolom pinggir wilayah
- * sedikit berbeda (interpolasi chroma kehilangan tetangga), sehingga batas tile terlihat sebagai kotak.
- * Kelipatan 16 supaya sejajar dengan blok JPEG.
- */
-private const val MARGIN = 16
-
-/** true = gambar garis batas tile (warna menurut tingkat pengecilan) untuk mendiagnosis masalah. */
-private const val DEBUG_TILES = false
-
-/** Sisi terpanjang lapisan gambaran-umum (seluruh foto, resolusi menengah) yang jadi alas di bawah tile. */
+/** Sisi terpanjang lapisan gambaran-umum (seluruh foto, resolusi menengah) yang jadi alas di bawah wilayah tajam. */
 private const val OVERVIEW_PX = 2560
 
-/** Di bawah skala ini cukup lapisan dasar (sebesar layar); tile baru dipakai saat di-zoom. */
+/** Di bawah skala ini cukup lapisan dasar (sebesar layar); wilayah tajam dipakai saat di-zoom. */
 private const val ZOOM_MIN = 1.02f
 
-/** Maksimum tile di memori (~0,25 MB per tile, jadi sekitar 50 MB). */
-private const val MAX_TILES = 200
+/** Batas piksel satu bitmap wilayah (8 MP = 32 MB), supaya foto sangat besar tetap ringan. */
+private const val MAX_REGION_PX = 8_000_000L
+
+/** Tambahan di sekeliling area terlihat (rasio), supaya geser pelan tidak langsung mendekode ulang. */
+private const val REGION_MARGIN = 0.25f
 
 /** Foto web: ukurannya tidak diketahui sebelum diunduh, jadi tetap dimuat besar (4608^2 x 4 byte = 85 MB, aman). */
 private const val WebPhotoPx = 4608
 
-private data class TileKey(val sample: Int, val tx: Int, val ty: Int)
+/** Area foto yang sedang terlihat (piksel foto tegak) dan tingkat pengecilan yang pas untuk layar. */
+private data class ViewPlan(val sample: Int, val l: Float, val t: Float, val r: Float, val b: Float)
 
-/** Tile hasil dekode: [img] berisi tepi tambahan; hanya bagian (insL, insT, w, h) yang digambar. */
-private class Tile(val img: ImageBitmap, val insL: Int, val insT: Int, val w: Int, val h: Int)
-
-private data class TilePlan(val sample: Int, val x0: Int, val x1: Int, val y0: Int, val y1: Int)
+/** Satu bitmap hasil dekode wilayah [l,r)x[t,b) (piksel foto tegak) pada pengecilan [sample]. */
+private class Region(val img: ImageBitmap, val l: Int, val t: Int, val r: Int, val b: Int, val sample: Int)
 
 /** Pembaca per-wilayah satu foto lokal. [rot] = rotasi EXIF (0/90/180/270) yang harus diterapkan agar tegak. */
 private class TileSource(
@@ -203,7 +187,7 @@ fun FullResImage(uri: Uri, modifier: Modifier = Modifier, zoom: ZoomInfo? = null
 @Composable
 private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {
     val context = LocalContext.current
-    val tiles = remember(uri) { mutableStateMapOf<TileKey, Tile>() }
+    var region by remember(uri) { mutableStateOf<Region?>(null) }
     var src by remember(uri) { mutableStateOf<TileSource?>(null) }
     var failed by remember(uri) { mutableStateOf(false) }
     var overview by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
@@ -228,14 +212,13 @@ private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {
         onDispose {
             val s = src
             src = null
-            tiles.clear()
+            region = null
             overview = null
             if (s != null) Thread { s.close() }.start()
         }
     }
 
-    // Gambaran-umum: seluruh foto sekali dekode (resolusi menengah) sebagai alas, jadi bagian yang tilenya
-    // belum selesai tidak jatuh ke lapisan dasar yang buram dan tidak ada "lubang" di antara tile tajam.
+    // Gambaran-umum: seluruh foto sekali dekode (resolusi menengah) sebagai alas selagi wilayah tajam didekode
     LaunchedEffect(src, want) {
         val s = src ?: return@LaunchedEffect
         if (!want || overview != null) return@LaunchedEffect
@@ -243,66 +226,45 @@ private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {
         if (bmp != null) overview = bmp.asImageBitmap()
     }
 
-    // Rencana tile mengikuti zoom/geser; hanya tile yang terlihat yang didekode
+    // Satu bitmap saja untuk area yang terlihat (+ sedikit tepi), seukuran kebutuhan layar. Tanpa tile, jadi
+    // tidak ada sambungan. Saat digeser/dicubit bitmap lama tetap tampil (ikut transformasi induk); setelah
+    // gerakan berhenti sebentar, wilayah baru didekode hanya kalau bitmap lama tidak cukup menutupi / kurang tajam.
     LaunchedEffect(src, w, h) {
         val s = src ?: return@LaunchedEffect
-        snapshotFlow { makePlan(s, w, h, zoom) }
+        snapshotFlow { makeView(s, w, h, zoom) }
             .distinctUntilChanged()
-            .collectLatest { plan ->
-                if (plan == null) {
-                    tiles.clear()
+            .collectLatest { v ->
+                if (v == null) {
+                    region = null
                     return@collectLatest
                 }
-                delay(50) // saat cubit, rencana lama dibatalkan sebelum mulai mendekode
-                val cx = (plan.x0 + plan.x1) / 2f
-                val cy = (plan.y0 + plan.y1) / 2f
-                val needed = buildList {
-                    for (ty in plan.y0..plan.y1) for (tx in plan.x0..plan.x1) add(TileKey(plan.sample, tx, ty))
-                }.sortedBy { abs(it.tx - cx) + abs(it.ty - cy) }
-                val neededSet = needed.toHashSet()
-                for (k in needed) {
-                    if (k in tiles) continue
-                    currentCoroutineContext().ensureActive()
-                    // NonCancellable: dekode yang sudah jalan tidak dibuang saat rencana berubah karena geser/cubit
-                    // (dulu hasilnya hilang dan tile besar tak pernah selesai kalau layar terus digeser)
-                    val tile = withContext(Dispatchers.IO + NonCancellable) {
-                        val t = TILE * k.sample
-                        val l = k.tx * t
-                        val tp = k.ty * t
-                        val r = min(l + t, s.ow)
-                        val b = min(tp + t, s.oh)
-                        if (r > l && b > tp) runCatching {
-                            val m = MARGIN * k.sample
-                            val rl = max(l - m, 0)
-                            val rt = max(tp - m, 0)
-                            val rr = min(r + m, s.ow)
-                            val rb = min(b + m, s.oh)
-                            val bmp = s.decode(rl, rt, rr, rb, k.sample)
-                            if (bmp == null) null else {
-                                val il = (l - rl) / k.sample
-                                val jt = (tp - rt) / k.sample
-                                val iw = min(ceil((r - l).toFloat() / k.sample).toInt(), bmp.width - il)
-                                val ih = min(ceil((b - tp).toFloat() / k.sample).toInt(), bmp.height - jt)
-                                if (iw > 0 && ih > 0) Tile(bmp.asImageBitmap(), il, jt, iw, ih) else null
-                            }
-                        }.getOrNull() else null
-                    }
-                    if (tile != null) {
-                        tiles[k] = tile
-                        if (tiles.size > MAX_TILES) {
-                            tiles.keys.filter { it !in neededSet }.take(tiles.size - MAX_TILES).forEach { tiles.remove(it) }
-                        }
-                    }
+                delay(140) // tunggu gerakan berhenti
+                val c = region
+                if (c != null && c.sample <= v.sample && c.l <= v.l && c.t <= v.t && c.r >= v.r && c.b >= v.b) {
+                    return@collectLatest
                 }
-                // semua tile yang dibutuhkan sudah ada: buang sisanya (tingkat lain / di luar layar)
-                if (needed.all { it in tiles }) tiles.keys.filter { it !in neededSet }.forEach { tiles.remove(it) }
+                val mx = (v.r - v.l) * REGION_MARGIN
+                val my = (v.b - v.t) * REGION_MARGIN
+                val l = max(v.l - mx, 0f).toInt()
+                val t = max(v.t - my, 0f).toInt()
+                val r = min(ceil(v.r + mx).toInt(), s.ow)
+                val b = min(ceil(v.b + my).toInt(), s.oh)
+                if (r <= l || b <= t) return@collectLatest
+                var sample = v.sample
+                while (sample < 64 && ((r - l).toLong() / sample) * ((b - t).toLong() / sample) > MAX_REGION_PX) sample *= 2
+                val bmp = withContext(Dispatchers.IO + NonCancellable) {
+                    runCatching { s.decode(l, t, r, b, sample) }.getOrNull()
+                }
+                currentCoroutineContext().ensureActive()
+                if (bmp != null) region = Region(bmp.asImageBitmap(), l, t, r, b, sample)
             }
     }
 
     Canvas(Modifier.fillMaxSize()) {
         val s = src ?: return@Canvas
         val ov = overview
-        if (tiles.isEmpty() && ov == null) return@Canvas
+        val rg = region
+        if (rg == null && ov == null) return@Canvas
         val ow = s.ow.toFloat()
         val oh = s.oh.toFloat()
         val k = min(size.width / ow, size.height / oh)
@@ -316,44 +278,25 @@ private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {
                 filterQuality = FilterQuality.Low
             )
         }
-        // tingkat kasar digambar dulu, tingkat halus di atasnya
-        for ((key, tile) in tiles.entries.sortedByDescending { it.key.sample }) {
-            val t = TILE * key.sample
-            val l = key.tx * t
-            val tp = key.ty * t
-            val r = min(l + t, s.ow)
-            val b = min(tp + t, s.oh)
-            val left = floor(fx + l * k).toInt()
-            val top = floor(fy + tp * k).toInt()
-            val right = ceil(fx + r * k).toInt()
-            val bottom = ceil(fy + b * k).toInt()
+        if (rg != null) {
+            val left = floor(fx + rg.l * k).toInt()
+            val top = floor(fy + rg.t * k).toInt()
+            val right = ceil(fx + rg.r * k).toInt()
+            val bottom = ceil(fy + rg.b * k).toInt()
             drawImage(
-                tile.img, IntOffset(tile.insL, tile.insT), IntSize(tile.w, tile.h),
+                rg.img, IntOffset.Zero, IntSize(rg.img.width, rg.img.height),
                 IntOffset(left, top), IntSize(max(right - left, 1), max(bottom - top, 1)),
                 filterQuality = FilterQuality.Low
             )
-            if (DEBUG_TILES) {
-                val c = when (key.sample) {
-                    1 -> androidx.compose.ui.graphics.Color.Red
-                    2 -> androidx.compose.ui.graphics.Color.Green
-                    4 -> androidx.compose.ui.graphics.Color.Yellow
-                    else -> androidx.compose.ui.graphics.Color.Magenta
-                }
-                drawRect(
-                    c, Offset(left.toFloat(), top.toFloat()),
-                    androidx.compose.ui.geometry.Size((right - left).toFloat(), (bottom - top).toFloat()),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f)
-                )
-            }
         }
     }
 }
 
 /**
- * Hitung tile yang terlihat. Titik layar p = pusat + geser + R(rot) * skala * (q - pusat),
+ * Hitung area foto yang terlihat. Titik layar p = pusat + geser + R(rot) * skala * (q - pusat),
  * jadi q (koordinat kotak) = pusat + R(-rot) * (p - pusat - geser) / skala; sudut layar dipetakan balik ke foto.
  */
-private fun makePlan(s: TileSource, w: Int, h: Int, z: ZoomInfo): TilePlan? {
+private fun makeView(s: TileSource, w: Int, h: Int, z: ZoomInfo): ViewPlan? {
     val sc = z.scale()
     if (sc <= ZOOM_MIN) return null
     val off = z.offset()
@@ -388,30 +331,15 @@ private fun makePlan(s: TileSource, w: Int, h: Int, z: ZoomInfo): TilePlan? {
         minX = min(minX, qx); maxX = max(maxX, qx)
         minY = min(minY, qy); maxY = max(maxY, qy)
     }
-    // ke piksel foto, dengan sedikit tepi cadangan supaya geser pelan tidak langsung menampilkan kosong
-    val ix0 = (minX - (wf - fw) / 2f) / k0
-    val ix1 = (maxX - (wf - fw) / 2f) / k0
-    val iy0 = (minY - (hf - fh) / 2f) / k0
-    val iy1 = (maxY - (hf - fh) / 2f) / k0
-    val mx = (ix1 - ix0) * 0.15f
-    val my = (iy1 - iy0) * 0.15f
-    val l = max(ix0 - mx, 0f)
-    val r = min(ix1 + mx, ow)
-    val t = max(iy0 - my, 0f)
-    val b = min(iy1 + my, oh)
+    val l = max((minX - (wf - fw) / 2f) / k0, 0f)
+    val r = min((maxX - (wf - fw) / 2f) / k0, ow)
+    val t = max((minY - (hf - fh) / 2f) / k0, 0f)
+    val b = min((maxY - (hf - fh) / 2f) / k0, oh)
     if (r <= l || b <= t) return null
 
-    // satu piksel bitmap kira-kira satu piksel layar: pengecilan = pangkat 2 terbesar yang tidak lebih halus dari kebutuhan
+    // satu piksel bitmap kira-kira satu piksel layar (boleh sampai ~20% lebih kasar): hanya yang dibutuhkan layar
     val screenPerImagePx = total * k0
     var sample = 1
-    while (sample < 64 && sample * 2 <= 1.5f / screenPerImagePx) sample *= 2
-
-    val tpx = (TILE * sample).toFloat()
-    val maxTx = ceil(ow / tpx).toInt() - 1
-    val maxTy = ceil(oh / tpx).toInt() - 1
-    return TilePlan(
-        sample,
-        floor(l / tpx).toInt().coerceIn(0, maxTx), floor((r - 0.001f) / tpx).toInt().coerceIn(0, maxTx),
-        floor(t / tpx).toInt().coerceIn(0, maxTy), floor((b - 0.001f) / tpx).toInt().coerceIn(0, maxTy)
-    )
+    while (sample < 64 && sample * 2 <= 1.2f / screenPerImagePx) sample *= 2
+    return ViewPlan(sample, l, t, r, b)
 }

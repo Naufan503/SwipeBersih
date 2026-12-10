@@ -194,7 +194,7 @@ private fun ExternalPhoto(uri: Uri) {
         Modifier.fillMaxSize()
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
-                    scale = (scale * zoom).coerceIn(1f, 6f)
+                    scale = (scale * zoom).coerceIn(1f, 18f)
                     offset = if (scale <= 1.01f) Offset.Zero else offset + pan
                 }
             }
