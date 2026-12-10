@@ -2,6 +2,7 @@ package com.swipebersih.app
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.ColorSpace
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Matrix
@@ -59,6 +60,17 @@ class ZoomInfo(
  */
 private const val TILE = 256
 
+/**
+ * Tepi tambahan (piksel hasil dekode) di sekeliling tiap tile yang ikut didekode lalu dipotong saat digambar.
+ * Dekoder JPEG yang memotong wilayah (BitmapRegionDecoder) membuat warna/kecerahan baris-kolom pinggir wilayah
+ * sedikit berbeda (interpolasi chroma kehilangan tetangga), sehingga batas tile terlihat sebagai kotak.
+ * Kelipatan 16 supaya sejajar dengan blok JPEG.
+ */
+private const val MARGIN = 16
+
+/** true = gambar garis batas tile (warna menurut tingkat pengecilan) untuk mendiagnosis masalah. */
+private const val DEBUG_TILES = false
+
 /** Sisi terpanjang lapisan gambaran-umum (seluruh foto, resolusi menengah) yang jadi alas di bawah tile. */
 private const val OVERVIEW_PX = 2560
 
@@ -72,6 +84,9 @@ private const val MAX_TILES = 200
 private const val WebPhotoPx = 4608
 
 private data class TileKey(val sample: Int, val tx: Int, val ty: Int)
+
+/** Tile hasil dekode: [img] berisi tepi tambahan; hanya bagian (insL, insT, w, h) yang digambar. */
+private class Tile(val img: ImageBitmap, val insL: Int, val insT: Int, val w: Int, val h: Int)
 
 private data class TilePlan(val sample: Int, val x0: Int, val x1: Int, val y0: Int, val y1: Int)
 
@@ -98,6 +113,8 @@ private class TileSource(
         val o = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
+            // samakan ruang warna dengan lapisan dasar (Coil) agar tile dan alas tidak beda nada
+            inPreferredColorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
         }
         val bmp = decoder.decodeRegion(raw, o) ?: return null
         if (rot == 0) bmp
@@ -186,7 +203,7 @@ fun FullResImage(uri: Uri, modifier: Modifier = Modifier, zoom: ZoomInfo? = null
 @Composable
 private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {
     val context = LocalContext.current
-    val tiles = remember(uri) { mutableStateMapOf<TileKey, ImageBitmap>() }
+    val tiles = remember(uri) { mutableStateMapOf<TileKey, Tile>() }
     var src by remember(uri) { mutableStateOf<TileSource?>(null) }
     var failed by remember(uri) { mutableStateOf(false) }
     var overview by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
@@ -248,16 +265,30 @@ private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {
                     currentCoroutineContext().ensureActive()
                     // NonCancellable: dekode yang sudah jalan tidak dibuang saat rencana berubah karena geser/cubit
                     // (dulu hasilnya hilang dan tile besar tak pernah selesai kalau layar terus digeser)
-                    val bmp = withContext(Dispatchers.IO + NonCancellable) {
+                    val tile = withContext(Dispatchers.IO + NonCancellable) {
                         val t = TILE * k.sample
                         val l = k.tx * t
                         val tp = k.ty * t
                         val r = min(l + t, s.ow)
                         val b = min(tp + t, s.oh)
-                        if (r > l && b > tp) runCatching { s.decode(l, tp, r, b, k.sample) }.getOrNull() else null
+                        if (r > l && b > tp) runCatching {
+                            val m = MARGIN * k.sample
+                            val rl = max(l - m, 0)
+                            val rt = max(tp - m, 0)
+                            val rr = min(r + m, s.ow)
+                            val rb = min(b + m, s.oh)
+                            val bmp = s.decode(rl, rt, rr, rb, k.sample)
+                            if (bmp == null) null else {
+                                val il = (l - rl) / k.sample
+                                val jt = (tp - rt) / k.sample
+                                val iw = min(ceil((r - l).toFloat() / k.sample).toInt(), bmp.width - il)
+                                val ih = min(ceil((b - tp).toFloat() / k.sample).toInt(), bmp.height - jt)
+                                if (iw > 0 && ih > 0) Tile(bmp.asImageBitmap(), il, jt, iw, ih) else null
+                            }
+                        }.getOrNull() else null
                     }
-                    if (bmp != null) {
-                        tiles[k] = bmp.asImageBitmap()
+                    if (tile != null) {
+                        tiles[k] = tile
                         if (tiles.size > MAX_TILES) {
                             tiles.keys.filter { it !in neededSet }.take(tiles.size - MAX_TILES).forEach { tiles.remove(it) }
                         }
@@ -286,7 +317,7 @@ private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {
             )
         }
         // tingkat kasar digambar dulu, tingkat halus di atasnya
-        for ((key, img) in tiles.entries.sortedByDescending { it.key.sample }) {
+        for ((key, tile) in tiles.entries.sortedByDescending { it.key.sample }) {
             val t = TILE * key.sample
             val l = key.tx * t
             val tp = key.ty * t
@@ -297,10 +328,23 @@ private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {
             val right = ceil(fx + r * k).toInt()
             val bottom = ceil(fy + b * k).toInt()
             drawImage(
-                img, IntOffset.Zero, IntSize(img.width, img.height),
+                tile.img, IntOffset(tile.insL, tile.insT), IntSize(tile.w, tile.h),
                 IntOffset(left, top), IntSize(max(right - left, 1), max(bottom - top, 1)),
                 filterQuality = FilterQuality.Low
             )
+            if (DEBUG_TILES) {
+                val c = when (key.sample) {
+                    1 -> androidx.compose.ui.graphics.Color.Red
+                    2 -> androidx.compose.ui.graphics.Color.Green
+                    4 -> androidx.compose.ui.graphics.Color.Yellow
+                    else -> androidx.compose.ui.graphics.Color.Magenta
+                }
+                drawRect(
+                    c, Offset(left.toFloat(), top.toFloat()),
+                    androidx.compose.ui.geometry.Size((right - left).toFloat(), (bottom - top).toFloat()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f)
+                )
+            }
         }
     }
 }
