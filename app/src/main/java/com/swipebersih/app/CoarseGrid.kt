@@ -68,6 +68,17 @@ internal object GridAnchors {
     fun take(s: LazyGridState): Int? = map.remove(s)
 }
 
+/**
+ * Sel acuan posisi saat berpindah antara grid biasa dan grid rapat: sel pertama di baris teratas yang terlihat
+ * lebih dari setengah. Memakai firstVisibleItemIndex membuat baris yang nyaris tertutup (hanya secuil di tepi atas)
+ * jadi acuan, sehingga grid tujuan tampil beberapa baris lebih ke atas dari yang sedang dilihat.
+ */
+internal fun gridTopAnchor(s: LazyGridState): Int {
+    val vis = s.layoutInfo.visibleItemsInfo
+    val first = vis.filter { it.offset.y + it.size.height / 2 >= 0 }.minByOrNull { it.index }
+    return first?.index ?: s.firstVisibleItemIndex
+}
+
 /** Tata letak baris untuk grid rapat. Baris pembatas hari (rowCount = -1) lebar penuh, baris tile berisi sampai [cols] sel. */
 internal class CoarseLayout(
     val cells: List<Cell>, val cols: Int, widthPx: Float, val gap: Float, val headerH: Float
@@ -363,15 +374,15 @@ internal fun CoarseGrid(
     if (holder[0] !== layout) {
         val old = holder[0]
         val anchor = if (old == null) {
-            GridAnchors.peek(gridState) ?: Snapshot.withoutReadObservation { gridState.firstVisibleItemIndex }
+            GridAnchors.peek(gridState) ?: Snapshot.withoutReadObservation { gridTopAnchor(gridState) }
         } else {
-            old.cellAtY(Snapshot.withoutReadObservation { scroll })
+            old.cellAtY(Snapshot.withoutReadObservation { scroll } + old.pitch / 2f)
         }
         scroll = layout.yOfCell(anchor.coerceIn(0, (cells.size - 1).coerceAtLeast(0))).coerceIn(0f, maxScroll(layout))
         holder[0] = layout
     }
     LaunchedEffect(layout) {
-        snapshotFlow { layout.cellAtY(scroll) }.collect { GridAnchors.put(gridState, it) }
+        snapshotFlow { layout.cellAtY(scroll + layout.pitch / 2f) }.collect { GridAnchors.put(gridState, it) }
     }
 
     val scrollState = rememberScrollableState { delta ->

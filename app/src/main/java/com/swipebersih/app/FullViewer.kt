@@ -262,7 +262,17 @@ private fun FullViewerBody(
     LaunchedEffect(fullPrep, existing, erased) {
         val fp = fullPrep ?: return@LaunchedEffect
         if (fp.existing !== existing || fp.erased !== erased || fp.restore != restoreMode || fp === active) return@LaunchedEffect
-        snapshotFlow { pagerState.isScrollInProgress }.first { !it }
+        // Tunggu pager diam. Kalau halaman sekarang video, tunggu sampai pindah ke non-video supaya video tidak
+        // terulang (item halaman dibuat ulang saat penukaran), kecuali sudah dekat ujung daftar pendek.
+        snapshotFlow {
+            if (pagerState.isScrollInProgress) false
+            else {
+                val c = pagerState.currentPage
+                val list = pagesNow
+                val vid = list.getOrNull(c)?.members?.firstOrNull()?.isVideo == true
+                !vid || c < 6 || c > list.size - 7
+            }
+        }.first { it }
         val k = pagesNow.getOrNull(pagerState.currentPage)?.members?.firstOrNull()?.key
         swapStart = if (k == null) 0 else fp.pages.indexOfFirst { p -> p.members.any { it.key == k } }.coerceAtLeast(0)
         swapGen++
@@ -399,10 +409,7 @@ private fun FullViewerBody(
             // release ExoPlayer cukup berat: ditunda sampai animasi tutup selesai (tetap di main looper,
             // karena ExoPlayer hanya boleh diakses dari thread aplikasinya)
             player.pause()
-            Handler(Looper.getMainLooper()).postDelayed({
-                player.release()
-                ViewerPlayer.prewarmLater(context)
-            }, PlayerReleaseDelayMs)
+            Handler(Looper.getMainLooper()).postDelayed({ ViewerPlayer.give(player) }, PlayerReleaseDelayMs)
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.pause() }
@@ -1284,6 +1291,17 @@ object ViewerPlayer {
         val p = spare
         spare = null
         return (p ?: ExoPlayer.Builder(context.applicationContext).build()).apply { playWhenReady = true }
+    }
+
+    /**
+     * Viewer ditutup: player dikosongkan dan disimpan sebagai cadangan untuk viewer berikutnya, bukan di-release
+     * lalu dibangun ulang (keduanya berat di main thread dan terasa sebagai jeda di grid setelah menutup).
+     */
+    fun give(p: ExoPlayer) {
+        p.stop()
+        p.clearMediaItems()
+        p.volume = 1f
+        if (spare == null) spare = p else p.release()
     }
 
     fun prewarm(context: Context) {
