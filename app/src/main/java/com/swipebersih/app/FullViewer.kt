@@ -125,20 +125,22 @@ private class ViewerPrep(
     val visible: List<Media>, val pages: List<VPage>
 )
 
-/** Jumlah media di kiri dan kanan foto yang dibuka untuk daftar awal viewer (sisanya menyusul di latar belakang). */
-private const val ViewerWindow = 400
-
-private fun makePrep(list: List<Media>, existing: Set<String>, erased: Set<String>, restore: Boolean): ViewerPrep {
+/**
+ * [fold] = false: tiap media satu halaman (murah, O(n) sederhana). true: foto burst dilipat jadi satu halaman
+ * (deteksi burst + pengurutan, berat untuk ribuan media).
+ */
+private fun makePrep(list: List<Media>, existing: Set<String>, erased: Set<String>, restore: Boolean, fold: Boolean): ViewerPrep {
     val vis = list.filter { it.key in existing && (it.key in erased) == restore }
-    return ViewerPrep(list, existing, erased, restore, vis, if (vis.isEmpty()) emptyList() else buildPages(vis, restore))
+    val pages = if (vis.isEmpty()) emptyList() else if (fold) buildPages(vis, restore) else vis.map { VPage(listOf(it)) }
+    return ViewerPrep(list, existing, erased, restore, vis, pages)
 }
 
 /**
  * Pintu masuk viewer, dua tahap supaya langsung bisa disentuh walau galeri berisi ribuan media:
- * 1) daftar pendek (sekitar foto yang dibuka, [ViewerWindow] ke kiri dan kanan) dihitung seketika di thread latar,
- *    viewer langsung hidup dengan daftar ini;
- * 2) daftar penuh dihitung diam-diam di thread latar, lalu ditukar masuk saat tidak ada geseran
- *    (lihat FullViewerBody). Menyaring daftar dan melipat burst di seluruh galeri itu berat, jadi tidak pernah
+ * 1) seluruh daftar tanpa lipatan burst (tiap media satu halaman) dihitung seketika di thread latar, tanpa batas
+ *    jarak geser; viewer langsung hidup dengan daftar ini;
+ * 2) daftar dengan lipatan burst dihitung diam-diam di thread latar, lalu ditukar masuk saat tidak ada geseran
+ *    (lihat FullViewerBody), hanya kalau memang ada burst. Menyaring daftar dan melipat burst di seluruh galeri itu berat, jadi tidak pernah
  *    dikerjakan di main thread.
  */
 @Composable
@@ -161,11 +163,7 @@ fun FullViewer(
 ) {
     val first by produceState<ViewerPrep?>(null) {
         value = withContext(Dispatchers.Default) {
-            val at = snapshot.indexOfFirst { it.key == startKey }.coerceAtLeast(0)
-            val lo = (at - ViewerWindow).coerceAtLeast(0)
-            val hi = (at + ViewerWindow + 1).coerceAtMost(snapshot.size)
-            val win = if (lo == 0 && hi == snapshot.size) snapshot else ArrayList(snapshot.subList(lo, hi))
-            makePrep(win, existing, erased, restoreMode)
+            makePrep(snapshot, existing, erased, restoreMode, fold = false)
         }
     }
     val p = first
@@ -179,10 +177,10 @@ fun FullViewer(
     // Tahap 2: daftar penuh. Dihitung ulang kalau existing/erased berubah selama menunggu.
     val wantFull = remember { mutableStateOf(false) }
     val full by produceState<ViewerPrep?>(null, p, existing, erased, wantFull.value) {
-        if (p.snapshot === snapshot || !wantFull.value) return@produceState
+        if (restoreMode || !wantFull.value) return@produceState // mode pulihkan tidak melipat burst
         value = withContext(Dispatchers.Default) {
             delay(400) // beri jalan dulu untuk dekode foto yang sedang dibuka
-            makePrep(snapshot, existing, erased, restoreMode)
+            makePrep(snapshot, existing, erased, restoreMode, fold = true)
         }
     }
     FullViewerBody(
@@ -236,7 +234,7 @@ private fun FullViewerBody(
     var swapGen by remember { mutableIntStateOf(0) }
     var swapStart by remember { mutableIntStateOf(0) }
     val snapshot = active.snapshot
-    val visible = remember(snapshot, existing, erased, restoreMode) {
+    val visible = remember(active, snapshot, existing, erased, restoreMode) {
         active.takeIf { it.snapshot === snapshot && it.existing === existing && it.erased === erased && it.restore == restoreMode }
             ?.visible
             ?: snapshot.filter { it.key in existing && (it.key in erased) == restoreMode }
@@ -265,19 +263,23 @@ private fun FullViewerBody(
     LaunchedEffect(fullPrep, existing, erased) {
         val fp = fullPrep ?: return@LaunchedEffect
         if (fp.existing !== existing || fp.erased !== erased || fp.restore != restoreMode || fp === active) return@LaunchedEffect
+        // tidak ada burst yang terlipat: daftar sama persis, tidak perlu ditukar
+        if (fp.pages.size == active.pages.size) return@LaunchedEffect
         // Tunggu pager diam. Kalau halaman sekarang video, tunggu sampai pindah ke non-video supaya video tidak
-        // terulang (item halaman dibuat ulang saat penukaran), kecuali sudah dekat ujung daftar pendek.
+        // terulang (item halaman dibuat ulang saat penukaran).
         snapshotFlow {
             if (pagerState.isScrollInProgress) false
             else {
                 val c = pagerState.currentPage
                 val list = pagesNow
                 val vid = list.getOrNull(c)?.members?.firstOrNull()?.isVideo == true
-                !vid || c < 6 || c > list.size - 7
+                !vid
             }
         }.first { it }
         val k = pagesNow.getOrNull(pagerState.currentPage)?.members?.firstOrNull()?.key
-        swapStart = if (k == null) 0 else fp.pages.indexOfFirst { p -> p.members.any { it.key == k } }.coerceAtLeast(0)
+        val at = if (k == null) -1 else fp.pages.indexOfFirst { p -> p.members.any { it.key == k } }
+        if (at < 0) return@LaunchedEffect // posisi tidak ketemu: jangan menukar (jangan pernah loncat ke awal)
+        swapStart = at
         swapGen++
         active = fp
     }

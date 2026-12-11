@@ -66,8 +66,14 @@ internal object GridAnchors {
     // (lipatan burst/erase), jadi indeks yang sama menunjuk sel yang berbeda. "" = paling atas.
     private val map = WeakHashMap<LazyGridState, String>()
     fun peek(s: LazyGridState): String? = map[s]
-    fun put(s: LazyGridState, key: String) { map[s] = key }
+    fun put(s: LazyGridState, key: String) { map[s] = key; lazyMap.remove(s) }
     fun take(s: LazyGridState): String? = map.remove(s)
+
+    // Sel tengah layar yang dicatat grid biasa terus-menerus. Grid rapat dibuat SEBELUM grid biasa dibuang dari
+    // komposisi, jadi mencatat saat dibuang terlambat; harus sudah tersedia sebelum itu.
+    private val lazyMap = WeakHashMap<LazyGridState, String>()
+    fun peekLazy(s: LazyGridState): String? = lazyMap[s]
+    fun putLazy(s: LazyGridState, key: String) { lazyMap[s] = key }
 }
 
 /** Kunci sel untuk [GridAnchors]. */
@@ -416,7 +422,7 @@ internal fun CoarseGrid(
     if (holder[0] !== layout) {
         val old = holder[0]
         val anchor = if (old == null) {
-            val k = GridAnchors.peek(gridState)
+            val k = GridAnchors.peek(gridState) ?: GridAnchors.peekLazy(gridState)
             if (k != null) (if (k.isEmpty()) 0 else cellIndexOfKey(cells, k).coerceAtLeast(0))
             else Snapshot.withoutReadObservation { gridCenterAnchor(gridState) }
         } else {

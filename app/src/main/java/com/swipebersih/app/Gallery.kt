@@ -380,7 +380,6 @@ fun MediaGrid(
     }
     val cells = grouped.cells
     val groupOf = grouped.groupOf
-    val coarseNow by rememberUpdatedState(coarse)
     val anchorCellsNow by rememberUpdatedState(cells)
     SideEffect { selection.erasedKeys = erasedKeys }
     // set lembar yang sedang dilihat dibuat lebih dulu kalau pembuatan di latar belakang belum selesai
@@ -430,14 +429,11 @@ fun MediaGrid(
                 days = days, onOpen = onOpen, markKey = markKey, onMarkDone = { markKey = null }
             )
         } else {
-        // pindah ke grid rapat: simpan kunci sel di tengah layar. Indeks grid biasa tidak bisa dipakai langsung
-        // karena daftar selnya berbeda dari grid rapat (lipatan burst/erase).
-        DisposableEffect(Unit) {
-            onDispose {
-                if (coarseNow) {
-                    val i = gridCenterAnchor(state)
-                    anchorCellsNow.getOrNull(i)?.let { GridAnchors.put(state, cellKeyOf(it)) }
-                }
+        // catat terus kunci sel di tengah layar (indeks grid biasa tidak bisa dipakai grid rapat: daftar selnya
+        // berbeda karena lipatan burst/erase)
+        LaunchedEffect(state) {
+            snapshotFlow { gridCenterAnchor(state) }.collect { i ->
+                anchorCellsNow.getOrNull(i)?.let { GridAnchors.putLazy(state, cellKeyOf(it)) }
             }
         }
         // kembali dari grid rapat: lanjut dari sel di tengah layar terakhir
