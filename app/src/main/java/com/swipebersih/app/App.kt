@@ -368,7 +368,7 @@ fun App() {
     // Penanda foto terakhir dilihat hanya berlaku untuk grid yang tampil tepat setelah viewer ditutup
     LaunchedEffect(Unit) { LastViewed.clear() }
     // Penanda yang tidak diambil grid mana pun (mis. viewer dibuka dari tab tanpa grid) dibersihkan
-    LaunchedEffect(viewer) { if (viewer == null) { delay(800); LastViewed.clear() } }
+    LaunchedEffect(viewer) { if (viewer == null) { ViewerEvents.viewing = null; delay(800); LastViewed.clear() } }
     // Panaskan ExoPlayer saat grid diam, supaya membuka viewer tidak menunggu pembuatannya
     LaunchedEffect(Unit) { delay(1500); ViewerPlayer.prewarm(context) }
 
@@ -551,7 +551,7 @@ fun App() {
             FullViewer(
                 snapshot = vr.list, startKey = vr.startKey, existing = existing, erased = erased, store = store,
                 onClose = { closeViewer() },
-                onPage = { LastViewed.report(it) },
+                onPage = { LastViewed.report(it); ViewerEvents.viewing = it },
                 onLocate = { m, toFolder ->
                     // Media yang sedang di Erase disembunyikan dari galeri: yang dikedipkan media terdekat menurut tanggal
                     val hidden = m.key in erased && !showErased

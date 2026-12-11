@@ -403,6 +403,7 @@ internal fun CoarseGrid(
     days: DayGroups,
     onOpen: (Media) -> Unit,
     markKey: String?,
+    viewKey: String? = null,
     onMarkDone: () -> Unit
 ) {
     val density = LocalDensity.current
@@ -623,6 +624,17 @@ internal fun CoarseGrid(
     // ---- penanda foto terakhir dilihat ----
     val markIdx = remember(cells, markKey) {
         if (markKey == null) -1 else cells.indexOfFirst { it is TileCell && it.m.key == markKey }
+    }
+    // selagi viewer terbuka: gulir ke media yang sedang dilihat, supaya saat viewer ditutup penanda langsung berkedip
+    LaunchedEffect(viewKey) {
+        val vk = viewKey ?: return@LaunchedEffect
+        val vi = cells.indexOfFirst { it is TileCell && it.m.key == vk }
+        if (vi < 0) return@LaunchedEffect
+        val l = holder[0] ?: layout
+        val y = l.yOfCell(vi)
+        if (y - scroll < 0f || y - scroll + l.ts > heightPx) {
+            scroll = (y - (heightPx - l.ts) / 2f).coerceIn(0f, maxScroll(l))
+        }
     }
     val markT = remember { Animatable(0f) }
     var markOn by remember { mutableStateOf(false) }

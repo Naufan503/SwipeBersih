@@ -108,6 +108,8 @@ internal object LastViewed {
 /** Dinaikkan tiap viewer ditutup: grid yang tetap tampil di belakang viewer mengambil penanda foto terakhir. */
 internal object ViewerEvents {
     var closed by mutableIntStateOf(0)
+    /** Media yang sedang tampil di viewer (null = viewer tertutup): grid di belakang viewer menyusul posisinya lebih dulu. */
+    var viewing by mutableStateOf<String?>(null)
 }
 
 internal sealed interface Cell
@@ -409,6 +411,13 @@ fun MediaGrid(
             if (c is GroupCell && c.burst && c.members.any { it.key == k }) c.members.last().key else null
         } ?: k
     }
+    val coarseViewKey = remember(ViewerEvents.viewing, baseCells, erasedKeys, coarse, coarseGrouped) {
+        val k = ViewerEvents.viewing
+        if (k == null || !coarse || !coarseGrouped) k
+        else groupBursts(baseCells, erasedKeys).firstNotNullOfOrNull { c ->
+            if (c is GroupCell && c.burst && c.members.any { it.key == k }) c.members.last().key else null
+        } ?: k
+    }
     var prevCols by remember { mutableIntStateOf(cols) }
     LaunchedEffect(cols) {
         // tiba di jumlah kolom tempat ketuk langsung membuka foto: border tepi berkedip
@@ -434,7 +443,7 @@ fun MediaGrid(
                 cells = cells, sheets = sheets, cols = cols, colsF = colsF, gridState = state, selection = selection,
                 widthPx = constraints.maxWidth.toFloat(), heightPx = constraints.maxHeight.toFloat(),
                 onMarquee = { marquee = it }, blink = { blink() },
-                days = days, onOpen = onOpen, markKey = coarseMarkKey, onMarkDone = { markKey = null }
+                days = days, onOpen = onOpen, markKey = coarseMarkKey, viewKey = coarseViewKey, onMarkDone = { markKey = null }
             )
         } else {
         // catat terus kunci sel di tengah layar (indeks grid biasa tidak bisa dipakai grid rapat: daftar selnya
@@ -443,6 +452,18 @@ fun MediaGrid(
             snapshotFlow { gridCenterAnchor(state) }.collect { i ->
                 anchorCellsNow.getOrNull(i)?.let { GridAnchors.putLazy(state, cellKeyOf(it)) }
             }
+        }
+        // selagi viewer terbuka: grid di belakangnya sudah digulir ke media yang sedang dilihat, jadi begitu viewer
+        // ditutup penanda langsung berkedip tanpa mencari / bergeser lagi
+        LaunchedEffect(ViewerEvents.viewing) {
+            val vk = ViewerEvents.viewing ?: return@LaunchedEffect
+            val mi = cells.indexOfFirst { (it is TileCell && it.m.key == vk) || (it is GroupCell && it.members.any { x -> x.key == vk }) }
+            if (mi < 0) return@LaunchedEffect
+            snapshotFlow { state.layoutInfo.visibleItemsInfo.size }.first { it > 0 }
+            val li = state.layoutInfo
+            val vis = li.visibleItemsInfo.firstOrNull { it.index == mi }
+            val inView = vis != null && vis.offset.y >= 0 && vis.offset.y + vis.size.height <= li.viewportSize.height
+            if (!inView) state.scrollToItem(mi, -(li.viewportSize.height / 2 - (li.viewportSize.width / cols) / 2))
         }
         // kembali dari grid rapat: lanjut dari sel di tengah layar terakhir
         LaunchedEffect(ViewerEvents.closed) {
@@ -466,8 +487,8 @@ fun MediaGrid(
                     if (!inView) {
                         val tile = li.viewportSize.width / cols
                         state.scrollToItem(mi, -(li.viewportSize.height / 2 - tile / 2))
+                        delay(120)
                     }
-                    delay(120)
                     markBlink.snapTo(0f)
                     markBlink.animateTo(MarkTotalMs, tween(MarkTotalMs.toInt(), easing = LinearEasing))
                     markBlink.snapTo(-1f)
