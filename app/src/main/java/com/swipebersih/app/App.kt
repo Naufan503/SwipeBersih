@@ -11,6 +11,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.selection.selectable
@@ -421,7 +422,11 @@ fun App() {
     BackHandler(enabled = tab == HomeTab.ALBUM && album != null) { album = null }
 
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
+    Column(
+        Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()
+            // tertutup viewer penuh: tetap tersusun (supaya instan saat kembali) tapi tidak digambar ulang tiap frame
+            .drawWithContent { if (viewer == null) drawContent() }
+    ) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
                 HomeTab.MEDIA -> {

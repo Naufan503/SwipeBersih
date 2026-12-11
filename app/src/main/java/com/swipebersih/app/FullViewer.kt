@@ -126,7 +126,7 @@ private class ViewerPrep(
 )
 
 /** Jumlah media di kiri dan kanan foto yang dibuka untuk daftar awal viewer (sisanya menyusul di latar belakang). */
-private const val ViewerWindow = 60
+private const val ViewerWindow = 400
 
 private fun makePrep(list: List<Media>, existing: Set<String>, erased: Set<String>, restore: Boolean): ViewerPrep {
     val vis = list.filter { it.key in existing && (it.key in erased) == restore }

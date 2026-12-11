@@ -380,6 +380,8 @@ fun MediaGrid(
     }
     val cells = grouped.cells
     val groupOf = grouped.groupOf
+    val coarseNow by rememberUpdatedState(coarse)
+    val cellsNow by rememberUpdatedState(cells)
     SideEffect { selection.erasedKeys = erasedKeys }
     // set lembar yang sedang dilihat dibuat lebih dulu kalau pembuatan di latar belakang belum selesai
     LaunchedEffect(sheets) { ThumbSheets.prefer(sheets) }
@@ -395,7 +397,11 @@ fun MediaGrid(
     // waktu animasi penanda (ms), -1 = tidak tampil. Pola kedipnya sama dengan grid rapat 7-12 kolom (markBlinkVisible)
     val markBlink = remember { Animatable(-1f) }
     // grid tidak lagi dibuang saat viewer terbuka: penanda diambil saat viewer ditutup
-    LaunchedEffect(ViewerEvents.closed) { if (markKey == null) markKey = LastViewed.take() }
+    // Ditimpa (termasuk jadi null) tiap viewer ditutup: penanda lama yang animasinya terpotong tidak boleh tersisa
+    var seenClose by remember { mutableIntStateOf(ViewerEvents.closed) }
+    LaunchedEffect(ViewerEvents.closed) {
+        if (ViewerEvents.closed != seenClose) { seenClose = ViewerEvents.closed; markKey = LastViewed.take() }
+    }
     var prevCols by remember { mutableIntStateOf(cols) }
     LaunchedEffect(cols) {
         // tiba di jumlah kolom tempat ketuk langsung membuka foto: border tepi berkedip
@@ -424,7 +430,17 @@ fun MediaGrid(
                 days = days, onOpen = onOpen, markKey = markKey, onMarkDone = { markKey = null }
             )
         } else {
-        // kembali dari grid rapat: lanjut dari sel paling atas terakhir
+        // pindah ke grid rapat: simpan kunci sel di tengah layar. Indeks grid biasa tidak bisa dipakai langsung
+        // karena daftar selnya berbeda dari grid rapat (lipatan burst/erase).
+        DisposableEffect(Unit) {
+            onDispose {
+                if (coarseNow) {
+                    val i = gridCenterAnchor(state)
+                    cellsNow.getOrNull(i)?.let { GridAnchors.put(state, cellKeyOf(it)) }
+                }
+            }
+        }
+        // kembali dari grid rapat: lanjut dari sel di tengah layar terakhir
         LaunchedEffect(ViewerEvents.closed) {
             GridAnchors.take(state)?.let { key ->
                 val idx = if (key.isEmpty()) 0 else cellIndexOfKey(cells, key)
