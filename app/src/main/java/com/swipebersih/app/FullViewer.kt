@@ -228,8 +228,10 @@ private fun FullViewerBody(
 
     // Daftar yang sedang dipakai: mulai dari daftar pendek, ditukar ke daftar penuh saat sudah siap dan tidak ada geseran
     var active by remember { mutableStateOf(prep0) }
-    // Kunci halaman yang sedang dilihat saat penukaran daftar; non-null selama penukaran berlangsung
-    var swapKey by remember { mutableStateOf<String?>(null) }
+    // Penukaran daftar membuat PagerState baru (dengan halaman awal yang sudah benar) di komposisi yang sama dengan
+    // daftar barunya, jadi tidak pernah ada frame yang menampilkan foto lain atau kedip hitam.
+    var swapGen by remember { mutableIntStateOf(0) }
+    var swapStart by remember { mutableIntStateOf(0) }
     val snapshot = active.snapshot
     val visible = remember(snapshot, existing, erased, restoreMode) {
         active.takeIf { it.snapshot === snapshot && it.existing === existing && it.erased === erased && it.restore == restoreMode }
@@ -251,26 +253,20 @@ private fun FullViewerBody(
         if (pages[i].isBurst) picks[pages[i].key] = startKey
         i
     }
-    val pagerState = rememberPagerState(initialPage = start) { pages.size }
+    val pagerState = key(swapGen) { rememberPagerState(initialPage = if (swapGen == 0) start else swapStart) { pages.size } }
     fun pageVideo(i: Int): Boolean = pages.getOrNull(i)?.members?.first()?.isVideo == true
 
     // Tukar ke daftar penuh: hanya kalau hasilnya cocok dengan existing/erased sekarang dan pager sedang diam.
-    // Posisi dijaga lewat kunci foto yang sedang dilihat; pager disembunyikan selama penukaran supaya tidak ada
-    // frame yang menampilkan foto lain.
+    // Posisi dijaga lewat kunci foto yang sedang dilihat; halaman awal PagerState baru dihitung dari daftar penuh.
     val pagesNow by rememberUpdatedState(pages)
     LaunchedEffect(fullPrep, existing, erased) {
         val fp = fullPrep ?: return@LaunchedEffect
         if (fp.existing !== existing || fp.erased !== erased || fp.restore != restoreMode || fp === active) return@LaunchedEffect
         snapshotFlow { pagerState.isScrollInProgress }.first { !it }
-        swapKey = pagesNow.getOrNull(pagerState.currentPage)?.members?.firstOrNull()?.key ?: ""
+        val k = pagesNow.getOrNull(pagerState.currentPage)?.members?.firstOrNull()?.key
+        swapStart = if (k == null) 0 else fp.pages.indexOfFirst { p -> p.members.any { it.key == k } }.coerceAtLeast(0)
+        swapGen++
         active = fp
-    }
-    LaunchedEffect(active) {
-        val k = swapKey ?: return@LaunchedEffect
-        val idx = if (k.isEmpty()) 0 else pages.indexOfFirst { p -> p.members.any { it.key == k } }.coerceAtLeast(0)
-        pagerState.scrollToPage(idx)
-        withFrameNanos { }
-        swapKey = null
     }
 
     // Tahap 1 -> tahap 2: false selama transisi buka berjalan (frame pertama hanya preview dari cache);
@@ -327,7 +323,7 @@ private fun FullViewerBody(
 
     // Siapkan thumbnail kecil di sekitar halaman yang sedang dilihat, supaya grid yang muncul saat viewer
     // ditutup (bisa terscroll jauh dari posisi awal) langsung penuh dan tidak abu-abu menunggu pemuatan.
-    LaunchedEffect(pagerState.settledPage, entered) {
+    LaunchedEffect(pagerState, pagerState.settledPage, entered) {
         if (!entered) return@LaunchedEffect
         delay(300)
         val c = pagerState.settledPage
@@ -420,7 +416,9 @@ private fun FullViewerBody(
     }
     // Landscape hanya untuk video: geser ke media berikutnya melompati foto
     var lastVideoPage by remember { mutableIntStateOf(start) }
-    LaunchedEffect(pagerState.settledPage, pages.size) {
+    // indeks halaman bergeser setelah daftar ditukar ke daftar penuh
+    LaunchedEffect(swapGen) { if (swapGen > 0) lastVideoPage = swapStart }
+    LaunchedEffect(pagerState, pagerState.settledPage, pages.size) {
         val p = pagerState.settledPage
         if (pageVideo(p)) {
             lastVideoPage = p
@@ -508,7 +506,7 @@ private fun FullViewerBody(
         Box(Modifier.fillMaxSize().rotated(orient)) {
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (swapKey != null) 0f else 1f },
+                modifier = Modifier.fillMaxSize(),
                 pageSpacing = 8.dp,
                 // video hanya bisa digeser saat UI tampil (potret dan landscape sama)
                 userScrollEnabled = !zoomed && (uiVisible || !isVideo),
