@@ -98,7 +98,7 @@ internal object LastViewed {
     private var pending: String? = null
     fun report(key: String) { latest = key }
     /** Dipanggil saat viewer ditutup: foto terakhir yang tampil jadi penanda untuk grid berikutnya. */
-    fun commit() { pending = latest; latest = null }
+    fun commit() { pending = latest ?: pending; latest = null } // tidak menimpa penanda yang sudah diisi mark() (tombol Locate)
     fun take(): String? { val k = pending; pending = null; return k }
     /** Tandai langsung media yang akan dikedipkan di grid berikutnya (tombol "cari media" di viewer). */
     fun mark(key: String?) { pending = key; latest = null }
@@ -413,8 +413,9 @@ fun MediaGrid(
     }
     // grid rapat yang melipat burst hanya punya tile sampul: penanda untuk anggota burst lain diarahkan ke sampulnya
     // (lookup peta yang sudah jadi, tanpa menghitung ulang burst di main thread)
-    val coarseMarkKey = markKey?.let { if (coarse) coverOf[it] ?: it else it }
-    val coarseViewKey = ViewerEvents.viewing?.let { if (coarse) coverOf[it] ?: it else it }
+    // coverOf berasal dari memo yang sama dengan [cells] grid ini (tiap tab / album punya Gallery sendiri), jadi selalu cocok
+    val coarseMarkKey = markKey?.let { if (coarse && coarseGrouped) coverOf[it] ?: it else it }
+    val coarseViewKey = ViewerEvents.viewing?.let { if (coarse && coarseGrouped) coverOf[it] ?: it else it }
     var prevCols by remember { mutableIntStateOf(cols) }
     LaunchedEffect(cols) {
         // tiba di jumlah kolom tempat ketuk langsung membuka foto: border tepi berkedip
@@ -464,36 +465,46 @@ fun MediaGrid(
             val inView = vis != null && vis.offset.y >= m && vis.offset.y + vis.size.height <= li.viewportSize.height - m
             if (!inView) state.scrollToItem(mi, -(li.viewportSize.height / 2 - (li.viewportSize.width / cols) / 2))
         }
-        // kembali dari grid rapat: lanjut dari sel di tengah layar terakhir
+        // Satu alur terurut tiap viewer ditutup (dan saat grid ini pertama muncul):
+        // 1) ambil penanda (markKey, atau langsung dari LastViewed kalau efek pengisi markKey belum jalan) dan jangkar lama;
+        // 2) penanda yang ketemu menang: jangkar lama TIDAK dipakai (tidak menarik posisi balik); tanpa penanda, jangkar dipakai
+        //    (kembali dari grid rapat: lanjut dari sel di tengah layar terakhir);
+        // 3) tunggu viewport stabil setelah bar sistem muncul, pastikan media berada di zona aman (jarak 72dp dari tepi
+        //    atas/bawah), geser ke tengah kalau belum, baru kedipkan border-nya.
         LaunchedEffect(ViewerEvents.closed) {
-            GridAnchors.take(state)?.let { key ->
-                val idx = if (key.isEmpty()) 0 else cellIndexOfKey(cells, key)
-                if (idx >= 0) {
-                    val tile = constraints.maxWidth / cols
-                    state.scrollToItem(idx, -(constraints.maxHeight / 2 - tile / 2))
-                }
-            }
-            // kembali dari viewer: bawa foto terakhir dilihat ke layar (jika di luar layar) lalu kedipkan border-nya
-            // efek di atas (yang mengisi markKey) bisa belum jalan: ambil langsung dari LastViewed kalau markKey masih kosong
             val mk = markKey ?: LastViewed.take()
-            if (mk != null) {
-                val mi = cells.indexOfFirst { (it is TileCell && it.m.key == mk) || (it is GroupCell && it.members.any { x -> x.key == mk }) }
-                if (mi >= 0) {
-                    snapshotFlow { state.layoutInfo.visibleItemsInfo.size }.first { it > 0 }
-                    val li = state.layoutInfo
-                    val vis = li.visibleItemsInfo.firstOrNull { it.index == mi }
-                    val inView = vis != null && vis.offset.y >= 0 && vis.offset.y + vis.size.height <= li.viewportSize.height
-                    if (!inView) {
-                        val tile = li.viewportSize.width / cols
-                        state.scrollToItem(mi, -(li.viewportSize.height / 2 - tile / 2))
-                        delay(120)
-                    }
-                    markBlink.snapTo(0f)
-                    markBlink.animateTo(MarkTotalMs, tween(MarkTotalMs.toInt(), easing = LinearEasing))
-                    markBlink.snapTo(-1f)
-                }
-                markKey = null
+            val anchorKey = GridAnchors.take(state)
+            val mi = if (mk == null) -1 else cells.indexOfFirst {
+                (it is TileCell && it.m.key == mk) || (it is GroupCell && it.members.any { x -> x.key == mk })
             }
+            if (mi < 0) {
+                anchorKey?.let { key ->
+                    val idx = if (key.isEmpty()) 0 else cellIndexOfKey(cells, key)
+                    if (idx >= 0) {
+                        val tile = constraints.maxWidth / cols
+                        state.scrollToItem(idx, -(constraints.maxHeight / 2 - tile / 2))
+                    }
+                }
+            } else {
+                snapshotFlow { state.layoutInfo.visibleItemsInfo.size }.first { it > 0 }
+                delay(50)
+                withFrameNanos { }
+                var li = state.layoutInfo
+                val safe = with(density) { 72.dp.roundToPx() }
+                fun inSafeZone(): Boolean {
+                    val v = li.visibleItemsInfo.firstOrNull { it.index == mi } ?: return false
+                    return v.offset.y >= safe && v.offset.y + v.size.height <= li.viewportSize.height - safe
+                }
+                if (!inSafeZone()) {
+                    val tile = li.viewportSize.width / cols
+                    state.scrollToItem(mi, -(li.viewportSize.height / 2 - tile / 2))
+                    withFrameNanos { }
+                }
+                markBlink.snapTo(0f)
+                markBlink.animateTo(MarkTotalMs, tween(MarkTotalMs.toInt(), easing = LinearEasing))
+                markBlink.snapTo(-1f)
+            }
+            markKey = null
         }
         val pos = remember(cells, cols) { GridPos(cells, cols) }
         val selKind = selection.kindErased

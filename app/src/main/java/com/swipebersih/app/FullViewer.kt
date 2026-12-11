@@ -76,6 +76,7 @@ import coil.request.ImageRequest
 import coil.size.Scale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -345,7 +346,15 @@ private fun FullViewerBody(
         }
     }
     val settledKey = pages.getOrNull(pagerState.settledPage)?.selected(picks)?.key
-    LaunchedEffect(settledKey) { settledKey?.let(onPage) }
+    // Laporan "media yang sedang tampil" untuk penanda grid. Dipantau reaktif lewat snapshotFlow (halaman pager DAN
+    // pilihan di strip burst), dan dimulai ulang tiap pagerState diganti (penukaran ke daftar penuh), jadi key yang
+    // dilaporkan selalu foto yang benar-benar ada di layar, termasuk sebelum Back / Locate ditekan.
+    val onPageNow by rememberUpdatedState(onPage)
+    LaunchedEffect(pagerState) {
+        snapshotFlow {
+            pagesNow.getOrNull(pagerState.currentPage)?.selected(picks)?.key
+        }.distinctUntilChanged().collect { k -> if (k != null) onPageNow(k) }
+    }
 
     // Siapkan thumbnail kecil di sekitar halaman yang sedang dilihat, supaya grid yang muncul saat viewer
     // ditutup (bisa terscroll jauh dari posisi awal) langsung penuh dan tidak abu-abu menunggu pemuatan.

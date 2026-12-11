@@ -625,18 +625,25 @@ internal fun CoarseGrid(
     val markIdx = remember(cells, markKey) {
         if (markKey == null) -1 else cells.indexOfFirst { it is TileCell && it.m.key == markKey }
     }
+    // Layout dan tinggi viewport TERBARU (bukan yang tertangkap saat efek diluncurkan): bar sistem yang tampil / hilang
+    // saat viewer dibuka / ditutup mengubah heightPx.
+    val layoutNow by rememberUpdatedState(layout)
+    val heightNow by rememberUpdatedState(heightPx)
+    val safeMarginPx = with(density) { 72.dp.toPx() }
+    /** Gulir ke tengah layar kalau sel [idx] terlalu dekat tepi (zona aman 72dp), memakai tinggi viewport terbaru. */
+    fun keepInSafeZone(idx: Int) {
+        val l = layoutNow
+        val h = heightNow
+        val y = l.yOfCell(idx)
+        if (y - scroll < safeMarginPx || y - scroll + l.ts > h - safeMarginPx) {
+            scroll = (y - (h - l.ts) / 2f).coerceIn(0f, (l.contentH - h).coerceAtLeast(0f))
+        }
+    }
     // selagi viewer terbuka: gulir ke media yang sedang dilihat, supaya saat viewer ditutup penanda langsung berkedip
     LaunchedEffect(viewKey) {
         val vk = viewKey ?: return@LaunchedEffect
         val vi = cells.indexOfFirst { it is TileCell && it.m.key == vk }
-        if (vi < 0) return@LaunchedEffect
-        val l = holder[0] ?: layout
-        val y = l.yOfCell(vi)
-        // bar sistem muncul lagi saat viewer ditutup dan menggeser grid: beri jarak aman dari tepi
-        val m = with(density) { 72.dp.toPx() }
-        if (y - scroll < m || y - scroll + l.ts > heightPx - m) {
-            scroll = (y - (heightPx - l.ts) / 2f).coerceIn(0f, maxScroll(l))
-        }
+        if (vi >= 0) keepInSafeZone(vi)
     }
     val markT = remember { Animatable(0f) }
     var markOn by remember { mutableStateOf(false) }
@@ -645,17 +652,16 @@ internal fun CoarseGrid(
             if (markKey != null) onMarkDone()
             return@LaunchedEffect
         }
-        val l = holder[0] ?: layout
-        val y = l.yOfCell(markIdx)
-        // di luar layar: bawa ke tengah layar dulu
-        if (y - scroll < 0f || y - scroll + l.ts > heightPx) {
-            scroll = (y - (heightPx - l.ts) / 2f).coerceIn(0f, maxScroll(l))
-        }
+        keepInSafeZone(markIdx)
         markOn = true
         markT.snapTo(0f)
         markT.animateTo(MarkTotalMs, tween(MarkTotalMs.toInt(), easing = LinearEasing))
         markOn = false
         onMarkDone()
+    }
+    // tinggi viewport berubah selagi penanda tampil (bar sistem kembali setelah viewer ditutup): sesuaikan lagi posisinya
+    LaunchedEffect(heightPx) {
+        if (markOn && markIdx >= 0) keepInSafeZone(markIdx)
     }
 
     // clipToBounds: Canvas tidak memotong gambarnya sendiri, tanpa ini baris yang separuh tergulir ke atas
