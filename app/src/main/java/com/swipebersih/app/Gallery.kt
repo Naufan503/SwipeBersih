@@ -355,14 +355,20 @@ fun MediaGrid(
     // Grid rapat tidak menampilkan media erase; grid biasa menampilkannya gelap dan berkelompok
     val hasErased = erasedKeys.isNotEmpty()
     val gridItems = remember(items, erasedKeys, coarse) { if (coarse && hasErased) items.filter { it.key !in erasedKeys } else items }
-    val baseCells = remember(gridItems, headers, headerFolder, dateOf) { buildCells(gridItems, headers, headerFolder, dateOf) }
+    // Hasil disimpan di luar komposisi (CellMemo): grid dibuang saat viewer dibuka, jadi tanpa ini seluruh daftar
+    // disusun ulang di main thread tiap viewer ditutup (makin banyak media makin lama).
+    val baseCells = remember(gridItems, headers, headerFolder, dateOf) {
+        CellMemo.get(0, arrayOf(gridItems, headers, headerFolder, dateOf)) { buildCells(gridItems, headers, headerFolder, dateOf) }
+    }
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     // foto burst kamera dilipat jadi satu tile (+jumlah); grid rapat tidak melipat apa pun
     val coarseGrouped = BurstPrefs.coarseGrouped(context)
     val burstCells = remember(baseCells, erasedKeys, coarse, coarseGrouped) {
-        if (!coarse) groupBursts(baseCells, erasedKeys)
-        else if (coarseGrouped) groupBursts(baseCells, erasedKeys, collapse = true)
-        else baseCells
+        CellMemo.get(1, arrayOf(baseCells, erasedKeys, coarse, coarseGrouped)) {
+            if (!coarse) groupBursts(baseCells, erasedKeys)
+            else if (coarseGrouped) groupBursts(baseCells, erasedKeys, collapse = true)
+            else baseCells
+        }
     }
     val grouped = remember(burstCells, erasedKeys, expanded, coarse) {
         if (coarse || !hasErased) Grouped(burstCells, emptyMap()) else groupErased(burstCells, erasedKeys, expanded)
@@ -1511,5 +1517,29 @@ fun AlbumDetail(
                 erasedKeys = erasedKeys
             )
         }
+    }
+}
+
+
+/**
+ * Ingatan hasil hitungan grid yang berumur lebih panjang dari komposisinya. [get] mengembalikan hasil lama kalau
+ * semua kunci sama (objek dibandingkan dengan identitas, angka/boolean dengan nilai), kalau tidak menghitung ulang.
+ * Menyimpan 4 entri terakhir per slot supaya perpindahan antar tab tidak saling menimpa.
+ */
+private object CellMemo {
+    private class Entry(val keys: Array<Any?>, val value: Any?)
+    private val slots = HashMap<Int, ArrayList<Entry>>()
+
+    private fun same(a: Any?, b: Any?) = a === b || ((a is Boolean || a is Int || a is Long) && a == b)
+
+    @Suppress("UNCHECKED_CAST")
+    fun <T> get(slot: Int, keys: Array<Any?>, compute: () -> T): T {
+        val list = slots.getOrPut(slot) { ArrayList() }
+        val hit = list.firstOrNull { e -> e.keys.size == keys.size && e.keys.indices.all { same(e.keys[it], keys[it]) } }
+        if (hit != null) return hit.value as T
+        val v = compute()
+        list.add(0, Entry(keys, v))
+        while (list.size > 4) list.removeAt(list.size - 1)
+        return v
     }
 }

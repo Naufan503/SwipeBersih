@@ -225,7 +225,9 @@ object ThumbCache {
      */
     fun loadSharp(context: Context, m: Media, w: Int, h: Int): Bitmap? {
         val bmp: Bitmap? = try {
-            if (m.isVideo) decodeVideo(context, m, w, h) else decodeImage(context, m, w, h)
+            // Video memakai thumbnail sistem (frame yang sama dengan tahap 1), bukan frame di 1/3 durasi:
+            // frame berbeda membuat gambar video "berubah" sekitar satu detik setelah tampil.
+            if (m.isVideo) null else decodeImage(context, m, w, h)
         } catch (e: Exception) {
             null
         } catch (e: OutOfMemoryError) {
