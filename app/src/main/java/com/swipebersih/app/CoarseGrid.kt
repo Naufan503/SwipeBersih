@@ -62,21 +62,47 @@ import kotlin.math.roundToInt
  * tidak hilang saat berpindah antara grid biasa dan grid rapat, atau berpindah tab.
  */
 internal object GridAnchors {
-    private val map = WeakHashMap<LazyGridState, Int>()
-    fun peek(s: LazyGridState): Int? = map[s]
-    fun put(s: LazyGridState, i: Int) { map[s] = i }
-    fun take(s: LazyGridState): Int? = map.remove(s)
+    // Disimpan sebagai kunci sel (bukan indeks): grid biasa dan grid rapat bisa memakai daftar sel yang berbeda
+    // (lipatan burst/erase), jadi indeks yang sama menunjuk sel yang berbeda. "" = paling atas.
+    private val map = WeakHashMap<LazyGridState, String>()
+    fun peek(s: LazyGridState): String? = map[s]
+    fun put(s: LazyGridState, key: String) { map[s] = key }
+    fun take(s: LazyGridState): String? = map.remove(s)
+}
+
+/** Kunci sel untuk [GridAnchors]. */
+internal fun cellKeyOf(c: Cell): String = when (c) {
+    is TileCell -> c.m.key
+    is GroupCell -> c.members.first().key
+    is HeaderCell -> c.id
+}
+
+/** Indeks sel yang memuat kunci [key] di [cells], atau -1. */
+internal fun cellIndexOfKey(cells: List<Cell>, key: String): Int {
+    for (i in cells.indices) {
+        when (val c = cells[i]) {
+            is TileCell -> if (c.m.key == key) return i
+            is GroupCell -> if (c.members.any { it.key == key }) return i
+            is HeaderCell -> if (c.id == key) return i
+        }
+    }
+    return -1
 }
 
 /**
- * Sel acuan posisi saat berpindah antara grid biasa dan grid rapat: sel pertama di baris teratas yang terlihat
- * lebih dari setengah. Memakai firstVisibleItemIndex membuat baris yang nyaris tertutup (hanya secuil di tepi atas)
- * jadi acuan, sehingga grid tujuan tampil beberapa baris lebih ke atas dari yang sedang dilihat.
+ * Sel acuan posisi saat berpindah antara grid biasa dan grid rapat: sel yang paling dekat dengan titik tengah
+ * layar. Tengah layar yang dipertahankan, jadi foto yang sedang dilihat tetap di tengah setelah kolom berganti.
  */
-internal fun gridTopAnchor(s: LazyGridState): Int {
-    val vis = s.layoutInfo.visibleItemsInfo
-    val first = vis.filter { it.offset.y + it.size.height / 2 >= 0 }.minByOrNull { it.index }
-    return first?.index ?: s.firstVisibleItemIndex
+internal fun gridCenterAnchor(s: LazyGridState): Int {
+    val info = s.layoutInfo
+    val vis = info.visibleItemsInfo
+    if (vis.isEmpty()) return s.firstVisibleItemIndex
+    val cy = info.viewportSize.height / 2
+    val cx = info.viewportSize.width / 2
+    val row = vis.filter { cy >= it.offset.y && cy < it.offset.y + it.size.height }.ifEmpty { vis }
+    return row.minByOrNull {
+        abs(it.offset.x + it.size.width / 2 - cx) + abs(it.offset.y + it.size.height / 2 - cy)
+    }!!.index
 }
 
 /** Tata letak baris untuk grid rapat. Baris pembatas hari (rowCount = -1) lebar penuh, baris tile berisi sampai [cols] sel. */
@@ -132,6 +158,22 @@ internal class CoarseLayout(
     }
 
     fun cellAtY(y: Float): Int = if (rows == 0) 0 else rowFirst[rowAt(y)]
+
+    /** Sel di tengah layar (kolom tengah dari baris di tengah) untuk posisi gulir [scroll]. */
+    fun centerCell(scroll: Float, heightPx: Float): Int {
+        if (rows == 0) return 0
+        val r = rowAt(scroll + heightPx / 2f)
+        if (rowCount[r] <= 0) return rowFirst[r]
+        return rowFirst[r] + (rowCount[r] / 2).coerceAtMost(cols / 2).coerceIn(0, rowCount[r] - 1)
+    }
+
+    /** Posisi gulir yang menaruh sel [i] di tengah layar. */
+    fun scrollForCenter(i: Int, heightPx: Float): Float {
+        if (rows == 0) return 0f
+        val r = rowOfCell(i)
+        val h = if (rowCount[r] < 0) headerH else ts
+        return rowTop[r] + h / 2f - heightPx / 2f
+    }
 
     /** Baris yang memuat sel [i]. */
     fun rowOfCell(i: Int): Int {
@@ -374,15 +416,20 @@ internal fun CoarseGrid(
     if (holder[0] !== layout) {
         val old = holder[0]
         val anchor = if (old == null) {
-            GridAnchors.peek(gridState) ?: Snapshot.withoutReadObservation { gridTopAnchor(gridState) }
+            val k = GridAnchors.peek(gridState)
+            if (k != null) (if (k.isEmpty()) 0 else cellIndexOfKey(cells, k).coerceAtLeast(0))
+            else Snapshot.withoutReadObservation { gridCenterAnchor(gridState) }
         } else {
-            old.cellAtY(Snapshot.withoutReadObservation { scroll } + old.pitch / 2f)
+            old.centerCell(Snapshot.withoutReadObservation { scroll }, heightPx)
         }
-        scroll = layout.yOfCell(anchor.coerceIn(0, (cells.size - 1).coerceAtLeast(0))).coerceIn(0f, maxScroll(layout))
+        scroll = layout.scrollForCenter(anchor.coerceIn(0, (cells.size - 1).coerceAtLeast(0)), heightPx)
+            .coerceIn(0f, maxScroll(layout))
         holder[0] = layout
     }
     LaunchedEffect(layout) {
-        snapshotFlow { layout.cellAtY(scroll + layout.pitch / 2f) }.collect { GridAnchors.put(gridState, it) }
+        snapshotFlow { layout.centerCell(scroll, heightPx) }.collect { i ->
+            cells.getOrNull(i)?.let { GridAnchors.put(gridState, cellKeyOf(it)) }
+        }
     }
 
     val scrollState = rememberScrollableState { delta ->

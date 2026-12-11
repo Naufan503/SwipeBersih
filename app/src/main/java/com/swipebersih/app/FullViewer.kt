@@ -177,14 +177,16 @@ fun FullViewer(
         return
     }
     // Tahap 2: daftar penuh. Dihitung ulang kalau existing/erased berubah selama menunggu.
-    val full by produceState<ViewerPrep?>(null, p, existing, erased) {
-        value = if (p.snapshot === snapshot) null else withContext(Dispatchers.Default) {
+    val wantFull = remember { mutableStateOf(false) }
+    val full by produceState<ViewerPrep?>(null, p, existing, erased, wantFull.value) {
+        if (p.snapshot === snapshot || !wantFull.value) return@produceState
+        value = withContext(Dispatchers.Default) {
             delay(400) // beri jalan dulu untuk dekode foto yang sedang dibuka
             makePrep(snapshot, existing, erased, restoreMode)
         }
     }
     FullViewerBody(
-        p, full, startKey, existing, erased, store, onClose, onErase, onRestore, favs, onFav, onCopy, onCut,
+        p, full, wantFull, startKey, existing, erased, store, onClose, onErase, onRestore, favs, onFav, onCopy, onCut,
         onPage, onLocate, restoreMode
     )
 }
@@ -198,6 +200,7 @@ fun FullViewer(
 private fun FullViewerBody(
     prep0: ViewerPrep,
     fullPrep: ViewerPrep?,
+    wantFull: MutableState<Boolean>,
     startKey: String,
     existing: Set<String>,
     erased: Set<String>,
@@ -337,13 +340,21 @@ private fun FullViewerBody(
         if (!entered) return@LaunchedEffect
         delay(300)
         val c = pagerState.settledPage
+        if (pages.getOrNull(c)?.members?.firstOrNull()?.isVideo == true) return@LaunchedEffect
         val near = ArrayList<Media>()
         for (d in 0..24) {
             for (i in if (d == 0) intArrayOf(c) else intArrayOf(c + d, c - d)) {
-                pages.getOrNull(i)?.members?.firstOrNull()?.let { near.add(it) }
+                pages.getOrNull(i)?.members?.firstOrNull()?.takeIf { !it.isVideo }?.let { near.add(it) }
             }
         }
         ThumbCache.warm(context, near)
+    }
+
+    // Daftar penuh hanya dihitung selagi halaman sekarang bukan video: menghitungnya bersamaan dengan pemutaran
+    // video membuat video tersendat.
+    LaunchedEffect(pagerState) {
+        snapshotFlow { entered && pagesNow.getOrNull(pagerState.settledPage)?.members?.firstOrNull()?.isVideo != true }
+            .collect { wantFull.value = it }
     }
 
     // ExoPlayer.Builder.build() berat di main thread: ambil yang sudah dipanaskan (ViewerPlayer) supaya buka viewer tidak tertahan
@@ -409,7 +420,10 @@ private fun FullViewerBody(
             // release ExoPlayer cukup berat: ditunda sampai animasi tutup selesai (tetap di main looper,
             // karena ExoPlayer hanya boleh diakses dari thread aplikasinya)
             player.pause()
-            Handler(Looper.getMainLooper()).postDelayed({ ViewerPlayer.give(player) }, PlayerReleaseDelayMs)
+            Handler(Looper.getMainLooper()).postDelayed({
+                player.release()
+                ViewerPlayer.prewarmLater(context)
+            }, PlayerReleaseDelayMs)
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.pause() }
@@ -1291,17 +1305,6 @@ object ViewerPlayer {
         val p = spare
         spare = null
         return (p ?: ExoPlayer.Builder(context.applicationContext).build()).apply { playWhenReady = true }
-    }
-
-    /**
-     * Viewer ditutup: player dikosongkan dan disimpan sebagai cadangan untuk viewer berikutnya, bukan di-release
-     * lalu dibangun ulang (keduanya berat di main thread dan terasa sebagai jeda di grid setelah menutup).
-     */
-    fun give(p: ExoPlayer) {
-        p.stop()
-        p.clearMediaItems()
-        p.volume = 1f
-        if (spare == null) spare = p else p.release()
     }
 
     fun prewarm(context: Context) {

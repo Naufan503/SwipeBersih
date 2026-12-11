@@ -11,6 +11,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.draw.drawBehind
@@ -359,38 +360,14 @@ fun App() {
         return
     }
 
-    // Viewer layar penuh
-    val v = viewer
-    if (v != null) {
-        FullViewer(
-            snapshot = v.list, startKey = v.startKey, existing = existing, erased = erased, store = store,
-            onClose = { LastViewed.commit(); viewer = null },
-            onPage = { LastViewed.report(it) },
-            onLocate = { m, toFolder ->
-                // Media yang sedang di Erase disembunyikan dari galeri: yang dikedipkan media terdekat menurut tanggal
-                val hidden = m.key in erased && !showErased
-                val mark = if (!hidden) m.key else media
-                    .filter { it.key !in erased && (!toFolder || it.folder == m.folder) }
-                    .minByOrNull { abs(it.date - m.date) }?.key
-                LastViewed.mark(mark)
-                if (!filter.accepts(m)) filter = MediaFilter.ALL
-                colsF.floatValue = 4f
-                if (toFolder) { tab = HomeTab.ALBUM; album = m.folder } else { tab = HomeTab.MEDIA }
-                viewer = null
-                if (hidden) toast("Media ini ada di Erase, tidak tampil di galeri. Ditunjukkan posisi terdekat")
-            },
-            restoreMode = v.restore,
-            onErase = { m -> update(erased + m.key, kept - m.key) },
-            onRestore = { k -> update(erased - k, kept) },
-            favs = favs, onFav = { m -> toggleFav(listOf(m)) },
-            onCopy = { m -> clipboard = Clip(listOf(m), false); toast("Disalin. Buka Album tujuan, ketuk ikon tempel") },
-            onCut = { m -> clipboard = Clip(listOf(m), true); toast("Dipotong. Buka Album tujuan, ketuk ikon tempel") }
-        )
-        return
-    }
+    fun closeViewer() { LastViewed.commit(); viewer = null; ViewerEvents.closed++ }
+    // Grid tetap tampil di belakang viewer (viewer ditumpuk di atasnya, di akhir fungsi ini), jadi menutup viewer
+    // tidak menyusun ulang daftar maupun memuat ulang thumbnail.
 
     // Penanda foto terakhir dilihat hanya berlaku untuk grid yang tampil tepat setelah viewer ditutup
     LaunchedEffect(Unit) { LastViewed.clear() }
+    // Penanda yang tidak diambil grid mana pun (mis. viewer dibuka dari tab tanpa grid) dibersihkan
+    LaunchedEffect(viewer) { if (viewer == null) { delay(800); LastViewed.clear() } }
     // Panaskan ExoPlayer saat grid diam, supaya membuka viewer tidak menunggu pembuatannya
     LaunchedEffect(Unit) { delay(1500); ViewerPlayer.prewarm(context) }
 
@@ -443,6 +420,7 @@ fun App() {
 
     BackHandler(enabled = tab == HomeTab.ALBUM && album != null) { album = null }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
@@ -560,6 +538,38 @@ fun App() {
                 }
             }
         )
+    }
+        // Viewer layar penuh, ditumpuk di atas grid. pointerInput kosong menahan sentuhan supaya tidak tembus ke grid.
+        val vr = viewer
+        if (vr != null) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
+            FullViewer(
+                snapshot = vr.list, startKey = vr.startKey, existing = existing, erased = erased, store = store,
+                onClose = { closeViewer() },
+                onPage = { LastViewed.report(it) },
+                onLocate = { m, toFolder ->
+                    // Media yang sedang di Erase disembunyikan dari galeri: yang dikedipkan media terdekat menurut tanggal
+                    val hidden = m.key in erased && !showErased
+                    val mark = if (!hidden) m.key else media
+                        .filter { it.key !in erased && (!toFolder || it.folder == m.folder) }
+                        .minByOrNull { abs(it.date - m.date) }?.key
+                    LastViewed.mark(mark)
+                    if (!filter.accepts(m)) filter = MediaFilter.ALL
+                    colsF.floatValue = 4f
+                    if (toFolder) { tab = HomeTab.ALBUM; album = m.folder } else { tab = HomeTab.MEDIA }
+                    viewer = null
+                    ViewerEvents.closed++
+                    if (hidden) toast("Media ini ada di Erase, tidak tampil di galeri. Ditunjukkan posisi terdekat")
+                },
+                restoreMode = vr.restore,
+                onErase = { m -> update(erased + m.key, kept - m.key) },
+                onRestore = { k -> update(erased - k, kept) },
+                favs = favs, onFav = { m -> toggleFav(listOf(m)) },
+                onCopy = { m -> clipboard = Clip(listOf(m), false); toast("Disalin. Buka Album tujuan, ketuk ikon tempel") },
+                onCut = { m -> clipboard = Clip(listOf(m), true); toast("Dipotong. Buka Album tujuan, ketuk ikon tempel") }
+            )
+            }
+        }
     }
 }
 

@@ -105,6 +105,11 @@ internal object LastViewed {
     fun clear() { pending = null; latest = null }
 }
 
+/** Dinaikkan tiap viewer ditutup: grid yang tetap tampil di belakang viewer mengambil penanda foto terakhir. */
+internal object ViewerEvents {
+    var closed by mutableIntStateOf(0)
+}
+
 internal sealed interface Cell
 internal data class HeaderCell(val label: String, val id: String) : Cell
 internal data class TileCell(val m: Media) : Cell
@@ -389,6 +394,8 @@ fun MediaGrid(
     var markKey by remember { mutableStateOf(LastViewed.take()) }
     // waktu animasi penanda (ms), -1 = tidak tampil. Pola kedipnya sama dengan grid rapat 7-12 kolom (markBlinkVisible)
     val markBlink = remember { Animatable(-1f) }
+    // grid tidak lagi dibuang saat viewer terbuka: penanda diambil saat viewer ditutup
+    LaunchedEffect(ViewerEvents.closed) { if (markKey == null) markKey = LastViewed.take() }
     var prevCols by remember { mutableIntStateOf(cols) }
     LaunchedEffect(cols) {
         // tiba di jumlah kolom tempat ketuk langsung membuka foto: border tepi berkedip
@@ -418,8 +425,14 @@ fun MediaGrid(
             )
         } else {
         // kembali dari grid rapat: lanjut dari sel paling atas terakhir
-        LaunchedEffect(Unit) {
-            GridAnchors.take(state)?.let { state.scrollToItem(it) }
+        LaunchedEffect(ViewerEvents.closed) {
+            GridAnchors.take(state)?.let { key ->
+                val idx = if (key.isEmpty()) 0 else cellIndexOfKey(cells, key)
+                if (idx >= 0) {
+                    val tile = constraints.maxWidth / cols
+                    state.scrollToItem(idx, -(constraints.maxHeight / 2 - tile / 2))
+                }
+            }
             // kembali dari viewer: bawa foto terakhir dilihat ke layar (jika di luar layar) lalu kedipkan border-nya
             if (markKey != null) {
                 val mi = cells.indexOfFirst { (it is TileCell && it.m.key == markKey) || (it is GroupCell && it.members.any { x -> x.key == markKey }) }
@@ -1244,7 +1257,7 @@ internal fun Sort.isByDate() = this == Sort.NEWEST || this == Sort.OLDEST
 
 /** Urutan diganti: daftar baru mulai dari atas (grid biasa dan grid rapat). */
 internal fun resetGridTop(state: LazyGridState, scope: CoroutineScope) {
-    GridAnchors.put(state, 0)
+    GridAnchors.put(state, "")
     scope.launch { state.scrollToItem(0) }
 }
 
