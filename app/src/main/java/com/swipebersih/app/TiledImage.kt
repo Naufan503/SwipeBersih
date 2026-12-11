@@ -9,7 +9,11 @@ import android.graphics.Matrix
 import android.graphics.Rect
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
@@ -160,7 +164,11 @@ private class TileSource(
  * Harus berada di dalam Box yang diberi graphicsLayer(scale, rotasi, translasi) sesuai [zoom].
  */
 @Composable
-fun FullResImage(uri: Uri, modifier: Modifier = Modifier, zoom: ZoomInfo? = null, onReady: (() -> Unit)? = null) {
+fun FullResImage(
+    uri: Uri, modifier: Modifier = Modifier, zoom: ZoomInfo? = null, onReady: (() -> Unit)? = null,
+    /** Kunci media (Media.key): kalau ada bitmap-nya di ThumbCache, itu jadi frame pertama (tahap 1, instan). */
+    previewKey: String? = null
+) {
     val context = LocalContext.current
     if (uri.isWeb) {
         var side by remember(uri) { mutableIntStateOf(WebPhotoPx) }
@@ -174,19 +182,45 @@ fun FullResImage(uri: Uri, modifier: Modifier = Modifier, zoom: ZoomInfo? = null
         )
         return
     }
+    // Tahap 1: pinjam bitmap dari cache memori (tanpa dekode) dan gambar di frame pertama
+    val preview = remember(uri, previewKey) { previewKey?.let { ThumbCache.best(it) }?.asImageBitmap() }
+    // Tahap 2 baru dimulai setelah transisi buka selesai (LocalViewerSettled). Tanpa preview tidak ada yang bisa
+    // ditampilkan, jadi langsung dimuat.
+    val settled = LocalViewerSettled.current
+    var go by remember(uri) { mutableStateOf(preview == null || settled) }
+    if (!go && settled) go = true
+    var sharpReady by remember(uri) { mutableStateOf(false) }
+    val sharpAlpha by animateFloatAsState(
+        if (sharpReady || preview == null) 1f else 0f, tween(if (preview == null) 0 else 160), label = "sharp"
+    )
     BoxWithConstraints(modifier) {
         val w = constraints.maxWidth
         val h = constraints.maxHeight
-        val request = remember(uri, w, h) {
-            ImageRequest.Builder(context).data(uri).size(max(w, 1), max(h, 1)).scale(Scale.FIT).build()
+        // preview dibuang setelah gambar tajam penuh terlihat (crossfade selesai)
+        if (preview != null && !(sharpReady && sharpAlpha >= 1f)) {
+            Image(preview, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
-        AsyncImage(
-            request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
-            onSuccess = { onReady?.invoke() }
-        )
-        if (zoom != null && w > 0 && h > 0) TileLayer(uri, w, h, zoom)
+        if (go) {
+            val request = remember(uri, w, h) {
+                // seluruh pipeline Coil (cek cache, fetch, decode) di Dispatchers.IO, bukan di main thread
+                ImageRequest.Builder(context).data(uri).size(max(w, 1), max(h, 1)).scale(Scale.FIT)
+                    .dispatcher(Dispatchers.IO).build()
+            }
+            AsyncImage(
+                request, null, Modifier.fillMaxSize().graphicsLayer { alpha = sharpAlpha },
+                contentScale = ContentScale.Fit,
+                onSuccess = { sharpReady = true; onReady?.invoke() }
+            )
+            if (zoom != null && w > 0 && h > 0) TileLayer(uri, w, h, zoom)
+        }
     }
 }
+
+/**
+ * true setelah transisi buka viewer selesai. Selama false, [FullResImage] hanya menampilkan preview dari cache
+ * dan belum menjalankan dekode tajam / TileLayer. Default true (pemakai lain tidak terpengaruh).
+ */
+val LocalViewerSettled = compositionLocalOf { true }
 
 @Composable
 private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {

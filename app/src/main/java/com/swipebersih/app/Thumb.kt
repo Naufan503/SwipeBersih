@@ -82,9 +82,49 @@ object ThumbCache {
         return cache.get("$p@$b")
     }
 
-    /** Placeholder cepat untuk mode tajam: versi tajam lain di dekatnya, atau thumbnail sistem kecil. */
+    /**
+     * Bitmap terbesar yang sedang ada di cache memori untuk media ini (tajam maupun thumbnail sistem), ukuran apa
+     * pun. Tidak pernah mendekode apa pun: murni "pinjam" dari cache. Dipakai sebagai frame pertama viewer dan
+     * sebagai placeholder grid saat viewer baru ditutup.
+     */
+    fun best(key: String): Bitmap? {
+        var out: Bitmap? = null
+        var bestBucket = -1
+        for (sharp in booleanArrayOf(true, false)) {
+            val p = prefix(key, sharp)
+            val list = synchronized(sizes) { sizes[p]?.toList() } ?: continue
+            for (b in list) {
+                if (b <= bestBucket) continue
+                val bm = cache.get("$p@$b") ?: continue
+                out = bm
+                bestBucket = b
+            }
+        }
+        return out
+    }
+
+    /** Placeholder cepat untuk mode tajam: versi tajam lain di dekatnya, thumbnail sistem kecil, atau apa pun yang ada. */
     fun placeholder(key: String, bucket: Int, quick: Int): Bitmap? =
-        exact(key, bucket, true) ?: near(key, bucket, true) ?: exact(key, quick) ?: near(key, quick)
+        exact(key, bucket, true) ?: near(key, bucket, true) ?: exact(key, quick) ?: near(key, quick) ?: best(key)
+
+    // ---- Jendela tenang untuk transisi viewer ----
+    // Selama viewer terbuka dan sebentar setelah ditutup, decode tajam grid (mode sharp) ditahan: animasi buka / tutup
+    // tidak berebut CPU / IO / memori dengan dekode ulang. Tile tetap tampil dari bitmap yang dipinjam dari cache.
+    @Volatile var viewerOpen = false
+    @Volatile private var holdUntil = 0L
+
+    fun holdSharp(ms: Long) {
+        holdUntil = max(holdUntil, android.os.SystemClock.uptimeMillis() + ms)
+    }
+
+    /** Menunggu sampai viewer tertutup dan jendela tenang setelahnya habis. Hanya delay, tidak memblokir thread. */
+    suspend fun awaitSharpWindow() {
+        while (true) {
+            val wait = if (viewerOpen) 80L else holdUntil - android.os.SystemClock.uptimeMillis()
+            if (wait <= 0L) return
+            delay(wait.coerceIn(16L, 120L))
+        }
+    }
 
     private fun put(key: String, bucket: Int, bmp: Bitmap, sharp: Boolean = false) {
         val p = prefix(key, sharp)
@@ -218,6 +258,9 @@ fun Thumb(
                     }
                     if (q != null && value == null) value = q.asImageBitmap()
                 }
+                // Tahap 2: upgrade ke tajam hanya setelah viewer tertutup dan transisi selesai (tile tetap tampil
+                // dari bitmap yang dipinjam dari cache); lalu bertahap lewat sharpGate (2 sekaligus)
+                ThumbCache.awaitSharpWindow()
                 val loaded = withContext(Dispatchers.IO) {
                     sharpGate.withPermit {
                         ensureActive()

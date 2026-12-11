@@ -3,6 +3,8 @@ package com.swipebersih.app
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Handler
+import android.os.Looper
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -80,6 +82,12 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 enum class RepeatKind(val label: String) { ONE("Video"), FOLDER("Folder"), OFF("Off") }
+
+/** Jeda setelah frame pertama viewer sebelum dekode tajam dimulai (kira-kira selama animasi buka). */
+private const val ViewerSettleMs = 280L
+
+/** Setelah viewer ditutup: dekode tajam grid dan release player ditahan selama animasi tutup. */
+private const val ViewerExitHoldMs = 450L
 
 private val FavColor = Color(0xFFFFC107)
 private val AlphaBgNames = listOf("Papan catur", "Putih", "Hitam")
@@ -160,6 +168,23 @@ fun FullViewer(
     val pagerState = rememberPagerState(initialPage = start) { pages.size }
     fun pageVideo(i: Int): Boolean = pages.getOrNull(i)?.members?.first()?.isVideo == true
 
+    // Tahap 1 -> tahap 2: false selama transisi buka berjalan (frame pertama hanya preview dari cache);
+    // true setelah frame pertama tergambar + ViewerSettleMs, baru dekode tajam / TiledImage dimulai
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        delay(ViewerSettleMs)
+        entered = true
+    }
+    // Selama viewer terbuka dan sebentar setelah ditutup, grid menahan dekode tajamnya (lihat ThumbCache.awaitSharpWindow)
+    DisposableEffect(Unit) {
+        ThumbCache.viewerOpen = true
+        onDispose {
+            ThumbCache.viewerOpen = false
+            ThumbCache.holdSharp(ViewerExitHoldMs)
+        }
+    }
+
     var uiVisible by remember { mutableStateOf(true) }
     var zoomed by remember { mutableStateOf(false) }
     var orient by remember { mutableIntStateOf(0) }
@@ -180,7 +205,9 @@ fun FullViewer(
     val burstItems = curPage?.members?.takeIf { it.size > 1 }
     val burstSel = burstItems?.indexOfFirst { it.key == current?.key } ?: -1
     // semua foto burst dirender di muka (cache gambar sebesar layar) supaya berpindah tidak menunggu pemuatan
-    LaunchedEffect(burstItems) {
+    // (ditunda sampai transisi buka selesai supaya tidak berebut dengan animasi)
+    LaunchedEffect(burstItems, entered) {
+        if (!entered) return@LaunchedEffect
         val items = burstItems ?: return@LaunchedEffect
         val dm = context.resources.displayMetrics
         for (m in items) {
@@ -252,7 +279,10 @@ fun FullViewer(
         player.addListener(listener)
         onDispose {
             player.removeListener(listener)
-            player.release()
+            // release ExoPlayer cukup berat: ditunda sampai animasi tutup selesai (tetap di main looper,
+            // karena ExoPlayer hanya boleh diakses dari thread aplikasinya)
+            player.pause()
+            Handler(Looper.getMainLooper()).postDelayed({ player.release() }, ViewerExitHoldMs)
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.pause() }
@@ -349,6 +379,7 @@ fun FullViewer(
     val isVideo = current?.isVideo == true
     val sideW = 52.dp
 
+    CompositionLocalProvider(LocalViewerSettled provides entered) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(Modifier.fillMaxSize().rotated(orient)) {
             HorizontalPager(
@@ -550,6 +581,7 @@ fun FullViewer(
             }
         }
         infoMedia?.let { InfoDialog(it) { infoMedia = null } }
+    }
     }
 }
 
@@ -854,7 +886,8 @@ private fun MediaPage(
     Box(Modifier.fillMaxSize().then(gesture), Alignment.Center) {
         Box(Modifier.fillMaxSize().then(layer), Alignment.Center) {
             if (m.mayHaveAlpha && m.ratio > 0f) AlphaBackdrop(alphaBg, Modifier.aspectRatio(m.ratio))
-            if (m.isVideo) AsyncImage(m.uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            // poster video: thumbnail dari cache dulu, gambar tajam menyusul setelah transisi (FullResImage dua tahap)
+            if (m.isVideo) FullResImage(m.uri, Modifier.fillMaxSize(), previewKey = m.key)
             else {
                 val si = stack.indexOfFirst { it.key == m.key }
                 for ((i, mm) in stack.withIndex()) {
@@ -865,7 +898,8 @@ private fun MediaPage(
                             FullResImage(
                                 mm.uri, Modifier.fillMaxSize(),
                                 zoom = if (abs(i - si) <= 1 || mm.key == showKey) ZoomInfo({ scale }, { offset }, { rotDeg }) else null,
-                                onReady = { ready[mm.key] = true }
+                                onReady = { ready[mm.key] = true },
+                                previewKey = mm.key
                             )
                         }
                     }
