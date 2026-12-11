@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.platform.LocalContext
 import android.widget.Toast
@@ -349,6 +350,7 @@ fun MediaGrid(
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    remember { DragSelectPrefs.load(context) }
     val coarse = cols > OpenCols
     // Grid rapat tidak menampilkan media erase; grid biasa menampilkannya gelap dan berkelompok
     val hasErased = erasedKeys.isNotEmpty()
@@ -379,7 +381,8 @@ fun MediaGrid(
     // setelah selesai / disentuh / kolom diubah, markKey jadi null supaya tidak berulang saat grid
     // berpindah antara grid rapat dan grid biasa. Harus dideklarasikan sebelum dipakai di bawah.
     var markKey by remember { mutableStateOf(LastViewed.take()) }
-    val markBlink = remember { Animatable(0f) }
+    // waktu animasi penanda (ms), -1 = tidak tampil. Pola kedipnya sama dengan grid rapat 7-12 kolom (markBlinkVisible)
+    val markBlink = remember { Animatable(-1f) }
     var prevCols by remember { mutableIntStateOf(cols) }
     LaunchedEffect(cols) {
         // tiba di jumlah kolom tempat ketuk langsung membuka foto: border tepi berkedip
@@ -395,6 +398,7 @@ fun MediaGrid(
     val days = remember(cells, erasedKeys) { DayGroups(cells, erasedKeys) }
     val daysNow by rememberUpdatedState(days)
     val erasedNow by rememberUpdatedState(erasedKeys)
+    val cellsNow by rememberUpdatedState(cells)
     BoxWithConstraints(modifier) {
         val gap = if (cols > 12) 1.dp else 2.dp
         val tilePx = with(density) { ((maxWidth - gap * (cols - 1)) / cols).roundToPx() }.coerceAtLeast(1)
@@ -423,7 +427,9 @@ fun MediaGrid(
                         state.scrollToItem(mi, -(li.viewportSize.height / 2 - tile / 2))
                     }
                     delay(120)
-                    repeat(3) { markBlink.animateTo(1f, tween(120)); delay(160); markBlink.animateTo(0f, tween(200)) }
+                    markBlink.snapTo(0f)
+                    markBlink.animateTo(MarkTotalMs, tween(MarkTotalMs.toInt(), easing = LinearEasing))
+                    markBlink.snapTo(-1f)
                 }
                 markKey = null
             }
@@ -457,54 +463,11 @@ fun MediaGrid(
                         } while (event.changes.any { it.pressed })
                     }
                 }
-                .pointerInput(selecting) {
-                    if (!selecting) return@pointerInput
+                // seret-pilih: (a) tahan satu media lalu langsung geser tanpa mengangkat jari, atau (b) di mode select,
+                // geser kiri-kanan. Gayanya (kotak / urut tanggal) dari DragSelectPrefs.style. Kunci pointerInput tidak
+                // memuat `selecting`: mode select menyala di tengah gerakan tahan dan gerakannya tidak boleh terputus.
+                .pointerInput(Unit) {
                     val edge = 72.dp.toPx()
-                    var anchorX = 0f
-                    var startY = 0f
-                    var curX = 0f
-                    var curY = 0f
-                    var scrolled = 0f
-                    var selectMode = true
-                    var dragKind: Boolean? = null
-                    var base: Set<String> = emptySet()
-                    var rectSet: Set<String> = emptySet()
-
-                    fun tileAt(x: Float, y: Float): String? {
-                        for (info in state.layoutInfo.visibleItemsInfo) {
-                            val k = info.key as? String ?: continue
-                            if (!k.startsWith("content:")) continue
-                            val l = info.offset.x
-                            val t = info.offset.y
-                            if (x >= l && x < l + info.size.width && y >= t && y < t + info.size.height) return k
-                        }
-                        return null
-                    }
-
-                    fun recompute() {
-                        val ay = startY - scrolled
-                        val rect = Rect(minOf(anchorX, curX), minOf(ay, curY), maxOf(anchorX, curX), maxOf(ay, curY))
-                        marquee = rect
-                        val hit = HashSet<String>()
-                        val visKeys = HashSet<String>()
-                        for (info in state.layoutInfo.visibleItemsInfo) {
-                            val k = info.key as? String ?: continue
-                            if (!k.startsWith("content:")) continue
-                            visKeys += k
-                            val l = info.offset.x.toFloat()
-                            val t = info.offset.y.toFloat()
-                            if (l + info.size.width > rect.left && l < rect.right &&
-                                t + info.size.height > rect.top && t < rect.bottom
-                            ) {
-                                // jenis pilihan: media erase dan biasa tidak bisa tercampur dalam satu drag
-                                if (dragKind == null) dragKind = k in erasedNow
-                                if ((k in erasedNow) == dragKind) hit += k
-                            }
-                        }
-                        // item di luar layar tetap seperti sebelumnya
-                        rectSet = (rectSet - visKeys) + hit
-                        selection.keys = if (selectMode) base + rectSet else base - rectSet
-                    }
 
                     fun itemIndexAt(x: Float, y: Float): Int {
                         for (info in state.layoutInfo.visibleItemsInfo) {
@@ -515,6 +478,37 @@ fun MediaGrid(
                         return -1
                     }
 
+                    val host = object : DragHost {
+                        override fun cellAt(x: Float, y: Float): Int {
+                            val i = itemIndexAt(x, y)
+                            if (i < 0) return -1
+                            val c = cellsNow.getOrNull(i)
+                            return if (c is TileCell || (c is GroupCell && c.burst)) i else -1
+                        }
+
+                        override fun keysOfCell(i: Int): List<String> = when (val c = cellsNow.getOrNull(i)) {
+                            is TileCell -> listOf(c.m.key)
+                            is GroupCell -> if (c.burst) c.members.map { it.key } else emptyList()
+                            else -> emptyList()
+                        }
+
+                        override fun boxQuery(rect: Rect, hit: MutableSet<String>, visible: MutableSet<String>) {
+                            for (info in state.layoutInfo.visibleItemsInfo) {
+                                val k = info.key as? String ?: continue
+                                if (!k.startsWith("content:")) continue
+                                visible += k
+                                val l = info.offset.x.toFloat()
+                                val t = info.offset.y.toFloat()
+                                if (l + info.size.width > rect.left && l < rect.right &&
+                                    t + info.size.height > rect.top && t < rect.bottom
+                                ) hit += k
+                            }
+                        }
+
+                        override suspend fun scrollForward(dy: Float): Float = state.scrollBy(dy)
+                    }
+                    val selector = DragSelector(selection, host, scope) { marquee = it }
+
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val slop = viewConfiguration.touchSlop
@@ -522,7 +516,7 @@ fun MediaGrid(
                         // Pembatas tanggal: ketuk = pilih / lepas satu hari, tahan lalu seret ke tanggal lain = pilih rentang hari
                         val dnow = daysNow
                         val hi = itemIndexAt(down.position.x, down.position.y)
-                        if (hi >= 0 && dnow.isHeader.getOrElse(hi) { false }) {
+                        if (selection.active && hi >= 0 && dnow.isHeader.getOrElse(hi) { false }) {
                             val dayA = dnow.dayOfCell[hi]
                             var out = 0
                             val res = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
@@ -595,14 +589,49 @@ fun MediaGrid(
                             return@awaitEachGesture
                         }
 
+                        // tahan satu media lalu geser tanpa mengangkat jari: mulai mode select dan langsung seret-pilih
+                        val heldCell = host.cellAt(down.position.x, down.position.y)
+                        if (heldCell >= 0) {
+                            val res = awaitHold(down, slop, viewConfiguration.longPressTimeoutMillis)
+                            if (res == HoldLong) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val heldKeys = host.keysOfCell(heldCell)
+                                val fresh = !selection.active
+                                val wasSelected = heldKeys.isNotEmpty() && heldKeys.all { it in selectedNow }
+                                if (fresh) {
+                                    selection.start(null)
+                                    selection.keys = selection.keys + heldKeys.filter { selection.allows(it) }
+                                }
+                                selector.begin(
+                                    DragSelectPrefs.style, down.position.x, down.position.y,
+                                    size.height.toFloat(), edge, forceAdd = fresh || !wasSelected
+                                )
+                                try {
+                                    while (true) {
+                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                        val ch = ev.changes.firstOrNull { it.id == down.id }
+                                        ev.changes.forEach { it.consume() } // ketukan setelah tahan tidak boleh membuka media
+                                        if (ch == null || !ch.pressed) break
+                                        selector.move(ch.position.x, ch.position.y)
+                                    }
+                                } finally {
+                                    selector.finish()
+                                }
+                                return@awaitEachGesture
+                            }
+                            if (res != HoldMoved) return@awaitEachGesture
+                        }
+                        // di luar mode select, geser biasa = scroll
+                        if (!selection.active) return@awaitEachGesture
+
+                        // mode select: geser kiri-kanan = seret-pilih
                         var started = false
                         var vertical = false
-                        var job: Job? = null
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.changes.count { it.pressed } >= 2) {
                                 vertical = true
-                                if (started) { started = false; job?.cancel(); marquee = null }
+                                if (started) { started = false; selector.finish() }
                             }
                             val c = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!started && !vertical) {
@@ -610,29 +639,10 @@ fun MediaGrid(
                                 if (d.getDistance() > slop) {
                                     if (abs(d.x) > abs(d.y)) {
                                         started = true
-                                        anchorX = down.position.x
-                                        startY = down.position.y
-                                        scrolled = 0f
-                                        base = selectedNow
-                                        rectSet = emptySet()
-                                        val first = tileAt(down.position.x, down.position.y)
-                                        selectMode = first == null || first !in base
-                                        dragKind = selection.kindErased ?: first?.let { it in erasedNow }
-                                        job = scope.launch {
-                                            while (true) {
-                                                delay(16)
-                                                val h = size.height.toFloat()
-                                                val dy = when {
-                                                    curY < edge -> -(edge - curY) / edge * 28f
-                                                    curY > h - edge -> (curY - (h - edge)) / edge * 28f
-                                                    else -> 0f
-                                                }
-                                                if (dy != 0f) {
-                                                    scrolled += state.scrollBy(dy)
-                                                    recompute()
-                                                }
-                                            }
-                                        }
+                                        selector.begin(
+                                            DragSelectPrefs.style, down.position.x, down.position.y,
+                                            size.height.toFloat(), edge, forceAdd = false
+                                        )
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     } else {
                                         vertical = true
@@ -640,14 +650,11 @@ fun MediaGrid(
                                 }
                             }
                             if (started) {
-                                curX = c.position.x
-                                curY = c.position.y
-                                recompute()
+                                selector.move(c.position.x, c.position.y)
                                 c.consume()
                             }
                         } while (event.changes.any { it.pressed })
-                        job?.cancel()
-                        marquee = null
+                        selector.finish()
                     }
                 }
                 .pointerInput(coarse) {
@@ -737,20 +744,15 @@ fun MediaGrid(
                         frame.combinedClickable(
                             onClick = { if (selection.active && !showChecks) selection.toggle(m.key) else onOpen(m) },
                             // media erase dalam kelompok yang terbuka: ketuk dua kali = lipat lagi
-                            onDoubleClick = groupOf[m.key]?.let { gid -> { expanded = expanded - gid } },
-                            onLongClick = {
-                                if (!selection.active) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    selection.start(m.key)
-                                }
-                            }
+                            onDoubleClick = groupOf[m.key]?.let { gid -> { expanded = expanded - gid } }
+                            // tahan = select: ditangani gesture tahan-lalu-geser di LazyVerticalGrid (bisa langsung seret-pilih)
                         )
                     ) {
                         if (cols == 1) {
                             val hPx = (tilePx / (if (m.ratio > 0f) m.ratio else 1.5f)).roundToInt().coerceAtLeast(1)
-                            Thumb(m, tilePx, Modifier.fillMaxSize(), heightPx = hPx)
+                            Thumb(m, tilePx, Modifier.fillMaxSize(), heightPx = hPx, sharp = true)
                         } else {
-                            Thumb(m, tilePx, Modifier.fillMaxSize())
+                            Thumb(m, tilePx, Modifier.fillMaxSize(), sharp = true)
                         }
                         if (cols <= 10) {
                             if (m.isVideo) TileBadge(durationText(m.durationMs), Modifier.align(Alignment.BottomEnd))
@@ -774,7 +776,7 @@ fun MediaGrid(
                             // sedang memilih media erase: media biasa tidak bisa dipilih
                             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
                         }
-                        if (m.key == markKey && markBlink.value > 0f) MarkBorder(markBlink.value)
+                        if (m.key == markKey) MarkBorder { markBlink.value }
                         if (sel) {
                             val bw = if (cols > 12) 1.5.dp else 3.dp
                             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
@@ -826,15 +828,21 @@ fun MediaGrid(
                                 else if (c.burst) onOpen(first)
                                 else expanded = expanded + c.id
                             },
-                            onLongClick = {
+                            // grup burst: tahan ditangani gesture tahan-lalu-geser; grup erase tetap tahan = pilih grup
+                            onLongClick = if (c.burst) null else ({
                                 if (!selection.active) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     toggleGroup()
                                 }
-                            }
+                            })
                         )
                     ) {
-                        Thumb(first, tilePx, Modifier.fillMaxSize())
+                        if (cols == 1) {
+                            val gh = (tilePx / (if (first.ratio > 0f) first.ratio else 1.5f)).roundToInt().coerceAtLeast(1)
+                            Thumb(first, tilePx, Modifier.fillMaxSize(), heightPx = gh, sharp = true)
+                        } else {
+                            Thumb(first, tilePx, Modifier.fillMaxSize(), sharp = true)
+                        }
                         if (c.burst) {
                             // burst: foto tidak digelapkan dan tanpa ikon; hanya "+jumlah" dengan garis tepi
                             Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -852,7 +860,7 @@ fun MediaGrid(
                                 )
                             }
                         }
-                        if (markKey != null && markBlink.value > 0f && c.members.any { it.key == markKey }) MarkBorder(markBlink.value)
+                        if (markKey != null && c.members.any { it.key == markKey }) MarkBorder { markBlink.value }
                         if (selKind == c.burst) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
                         if (groupSel) {
                             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
@@ -937,16 +945,26 @@ private fun SelectOutline(
     }
 }
 
-/** Border putih berkedip penanda media yang dituju / terakhir dilihat: putih penuh dengan tepi gelap supaya jelas di foto terang. */
+/**
+ * Border penanda media yang dituju / terakhir dilihat di grid biasa (6 kolom ke bawah). Sama dengan kedipan grid rapat
+ * 7-12 kolom (drawMarkerBlink di CoarseGrid.kt): tiga kali nyala-mati 200 ms, garis putih tebal dengan tepi hitam
+ * di luarnya. [t] = waktu animasi (ms), dibaca di fase gambar supaya tile tidak direkomposisi tiap frame.
+ */
 @Composable
-private fun MarkBorder(alpha: Float) {
-    val a = (alpha * 1.5f).coerceAtMost(1f)
-    Box(
-        Modifier.fillMaxSize()
-            .border(5.dp, Color.Black.copy(alpha = 0.5f * a))
-            .padding(1.dp)
-            .border(3.dp, Color.White.copy(alpha = a))
-    )
+private fun MarkBorder(t: () -> Float) {
+    Canvas(Modifier.fillMaxSize()) {
+        if (!markBlinkVisible(t())) return@Canvas
+        val dp = density
+        val shadowW = 6f * dp
+        val lineW = 3.5f * dp
+        val so = shadowW / 2f
+        drawRect(
+            Color.Black.copy(alpha = 0.67f), Offset(so, so), Size(size.width - shadowW, size.height - shadowW),
+            style = Stroke(shadowW)
+        )
+        val lo = 2.5f * dp
+        drawRect(Color.White, Offset(lo, lo), Size(size.width - 2f * lo, size.height - 2f * lo), style = Stroke(lineW))
+    }
 }
 
 /** Ceklis bulat di pojok media. Area ketuknya lebih besar dari gambarnya ([iconSize] + 16dp). */
@@ -1274,6 +1292,7 @@ fun MediaTab(
                         onClick = { onSeparators(!separators); menu = false }
                     )
                     BurstMenuItem(colsF) { menu = false }
+                    DragStyleMenuItems { menu = false }
                     if (onShowErased != null) {
                         DropdownMenuItem(
                             text = { Text("Tampilkan media erase") },
@@ -1469,6 +1488,7 @@ fun AlbumDetail(
                         onClick = { separators = !separators; store.albumSeparators = separators }
                     )
                     BurstMenuItem(colsF) { menu = false }
+                    DragStyleMenuItems { menu = false }
                     if (onShowErased != null) {
                         DropdownMenuItem(
                             text = { Text("Tampilkan media erase") },

@@ -147,6 +147,31 @@ internal class CoarseLayout(
     }
 }
 
+/** Daftar tersebar (isi album, favorit, dll.) memuat thumbnail langsung dari ThumbCache sampai sebanyak ini kolom. */
+internal const val DirectScatterCols = 24
+
+/**
+ * True kalau tile bertetangga di [l] rata-rata berada di lembar thumbnail yang berjauhan: satu baris menyentuh
+ * jauh lebih banyak lembar daripada daftar yang utuh (utuh = [cols] / PER_SHEET + 1 lembar per baris).
+ */
+internal fun isScattered(l: CoarseLayout, slots: IntArray): Boolean {
+    var rowsCounted = 0
+    var spanSum = 0L
+    for (r in 0 until l.rows) {
+        val n = l.rowCount[r]
+        if (n < 2) continue
+        val a = slots[l.rowFirst[r]]
+        val b = slots[l.rowFirst[r] + n - 1]
+        if (a < 0 || b < 0) continue
+        spanSum += kotlin.math.abs(b / ThumbSheets.PER_SHEET - a / ThumbSheets.PER_SHEET) + 1
+        rowsCounted++
+    }
+    if (rowsCounted < 4) return false
+    val avg = spanSum.toFloat() / rowsCounted
+    val expected = l.cols.toFloat() / ThumbSheets.PER_SHEET + 1f
+    return avg > expected * 1.5f
+}
+
 /**
  * Jumlah tile per sisi kaca pembesar: LensMaxN (7) di kolom terbanyak (MaxCols), mengecil linear sampai
  * LensMinN (4) di kolom pertama yang memakai kaca (DirectOpenCols + 1 = 13). Ukuran genap: tile yang diketuk
@@ -217,8 +242,11 @@ internal fun lensCells(l: CoarseLayout, idx: Int, n: Int): IntArray {
     return out
 }
 
-/** Lama animasi penanda foto terakhir dilihat (ms). */
-private const val MarkTotalMs = 1450f
+/** Lama animasi penanda foto terakhir dilihat (ms). Dipakai juga oleh grid biasa di Gallery.kt. */
+internal const val MarkTotalMs = 1450f
+
+/** Kedipan border penanda: tiga kali nyala 200 ms / mati 200 ms. Dipakai grid rapat (7-12 kolom) dan grid biasa. */
+internal fun markBlinkVisible(t: Float): Boolean = t >= 0f && t < 1200f && (t / 200f).toInt() % 2 == 0
 
 private class MarkPaints(val dp: Float) {
     val fill = Paint().apply { style = Paint.Style.FILL; color = 0xFFFFFFFF.toInt() }
@@ -283,7 +311,7 @@ private fun drawMarkerX(
 
 /** Penanda foto terakhir dilihat sampai [MarkerXCols] kolom: border foto berkedip tiga kali. */
 private fun drawMarkerBlink(nc: android.graphics.Canvas, p: MarkPaints, tx: Float, ty: Float, ts: Float, t: Float) {
-    if (t >= 1200f || (t / 200f).toInt() % 2 != 0) return
+    if (!markBlinkVisible(t)) return
     val o = p.dp * 1.5f
     p.shadow.alpha = 170
     p.line.alpha = 255
@@ -413,7 +441,8 @@ internal fun CoarseGrid(
     val lensPad = with(density) { 6.dp.toPx() }
     val lensGap = with(density) { 1.5.dp.toPx() }
     val lensRadius = with(density) { 14.dp.toPx() }
-    val selPaint = remember { Paint().apply { color = 0x66FFFFFF } }
+    // terpilih: biru transparan (bukan putih) supaya thumbnail di bawahnya tetap kelihatan
+    val selPaint = remember { Paint().apply { color = 0x662196F3 } }
     val src = remember { IRect() }
     val dst = remember { RectF() }
     val padX = with(density) { 12.dp.toPx() }
@@ -483,14 +512,22 @@ internal fun CoarseGrid(
         }
     }
 
+    // ---- daftar yang "tersebar" di lembar thumbnail ----
+    // Lembar thumbnail disusun menurut SELURUH media. Daftar bagian (isi album, favorit, foto saja) mengambil tile
+    // dari lembar yang saling berjauhan: satu baris bisa menyentuh belasan lembar, muatan layar melebihi cache,
+    // lembar terus dibuang dan didekode ulang, dan tile tampak kedut-kedut (sama seperti masalah video saja di
+    // update 17). Untuk daftar seperti ini (sampai DirectScatterCols kolom) tile diambil langsung dari ThumbCache.
+    val scattered = remember(layout, slots) { isScattered(layout, slots) }
+    val direct = layout.ts > ThumbSheets.CELL || (scattered && cols <= DirectScatterCols)
+
     // ---- thumbnail tajam untuk tile besar ----
     // Lembar mini hanya 96px per foto. Begitu tile di layar lebih besar dari itu (sekitar 7-10 kolom) hasilnya
     // pecah/buram karena diperbesar, jadi baris yang kelihatan (plus 2 baris di atas dan bawah) dimuat dari
     // ThumbCache seperti grid biasa. Selama belum siap tetap dipakai lembar mini (tidak ada tile kosong).
     var hiTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(layout) {
+    LaunchedEffect(layout, direct) {
         val l = layout
-        if (l.ts <= ThumbSheets.CELL || l.rows == 0) return@LaunchedEffect
+        if (!direct || l.rows == 0) return@LaunchedEffect
         val bucket = ThumbCache.bucketFor(l.ts.roundToInt())
         snapshotFlow { l.rowAt(scroll) }.collectLatest { first ->
             val last = l.rowAt(scroll + heightPx)
@@ -566,47 +603,41 @@ internal fun CoarseGrid(
                         } while (event.changes.any { it.pressed })
                     }
                 }
-                // mode select: seret kiri-kanan = kotak seleksi
-                .pointerInput(selecting, layout, days) {
-                    if (!selecting) return@pointerInput
+                // seret-pilih: (a) tahan satu foto lalu langsung geser tanpa mengangkat jari, atau (b) di mode select,
+                // geser kiri-kanan. Gayanya (kotak / urut tanggal) dari DragSelectPrefs.style. Kunci pointerInput tidak
+                // memuat `selecting`: mode select menyala di tengah gerakan tahan dan gerakannya tidak boleh terputus.
+                .pointerInput(layout, days) {
                     val edge = 72.dp.toPx()
-                    var anchorX = 0f
-                    var startY = 0f
-                    var curX = 0f
-                    var curY = 0f
-                    var scrolled = 0f
-                    var selectMode = true
-                    var base: Set<String> = emptySet()
-                    var rectSet: Set<String> = emptySet()
+                    val host = object : DragHost {
+                        override fun cellAt(x: Float, y: Float): Int = layout.tileAt(x, y + scroll)
 
-                    fun recompute() {
-                        val ay = startY - scrolled
-                        val rect = Rect(minOf(anchorX, curX), minOf(ay, curY), maxOf(anchorX, curX), maxOf(ay, curY))
-                        onMarquee(rect)
-                        val top = rect.top + scroll
-                        val bottom = rect.bottom + scroll
-                        val hit = HashSet<String>()
-                        var r = layout.rowAt(top)
-                        while (r < layout.rows && layout.rowTop[r] < bottom) {
-                            val cnt = layout.rowCount[r]
-                            if (cnt > 0 && layout.rowTop[r] + layout.ts > top) {
-                                val c0 = ((rect.left - layout.left) / layout.pitch).toInt().coerceAtLeast(0)
-                                val c1 = minOf(((rect.right - layout.left) / layout.pitch).toInt(), cnt - 1)
-                                for (c in c0..c1) keyOf(layout.rowFirst[r] + c)?.let { hit += it }
+                        override fun keysOfCell(i: Int): List<String> = keyOf(i)?.let { listOf(it) } ?: emptyList()
+
+                        override fun boxQuery(rect: Rect, hit: MutableSet<String>, visible: MutableSet<String>) {
+                            val top = rect.top + scroll
+                            val bottom = rect.bottom + scroll
+                            var r = layout.rowAt(top)
+                            while (r < layout.rows && layout.rowTop[r] < bottom) {
+                                val cnt = layout.rowCount[r]
+                                if (cnt > 0 && layout.rowTop[r] + layout.ts > top) {
+                                    val c0 = ((rect.left - layout.left) / layout.pitch).toInt().coerceAtLeast(0)
+                                    val c1 = minOf(((rect.right - layout.left) / layout.pitch).toInt(), cnt - 1)
+                                    for (c in c0..c1) keyOf(layout.rowFirst[r] + c)?.let { hit += it }
+                                }
+                                r++
                             }
-                            r++
+                            // tile yang kelihatan di layar
+                            var vr = layout.rowAt(scroll)
+                            while (vr < layout.rows && layout.rowTop[vr] < scroll + heightPx) {
+                                for (c in 0 until layout.rowCount[vr].coerceAtLeast(0)) keyOf(layout.rowFirst[vr] + c)?.let { visible += it }
+                                vr++
+                            }
                         }
-                        // tile yang kelihatan di layar
-                        val visKeys = HashSet<String>()
-                        var vr = layout.rowAt(scroll)
-                        while (vr < layout.rows && layout.rowTop[vr] < scroll + heightPx) {
-                            for (c in 0 until layout.rowCount[vr].coerceAtLeast(0)) keyOf(layout.rowFirst[vr] + c)?.let { visKeys += it }
-                            vr++
-                        }
-                        // tile di luar layar tetap seperti sebelumnya
-                        rectSet = (rectSet - visKeys) + hit
-                        selection.keys = if (selectMode) base + rectSet else base - rectSet
+
+                        // dy > 0 = maju; ScrollableState memakai tanda sebaliknya
+                        override suspend fun scrollForward(dy: Float): Float = -scrollState.scrollBy(-dy)
                     }
+                    val selector = DragSelector(selection, host, scope) { onMarquee(it) }
 
                     // hari di bawah titik (pembatas atau tile), -1 jika tidak ada
                     fun dayAtPoint(x: Float, y: Float): Int {
@@ -623,7 +654,7 @@ internal fun CoarseGrid(
                         val slop = viewConfiguration.touchSlop
 
                         // Pembatas tanggal: ketuk = pilih / lepas satu hari, tahan lalu seret ke tanggal lain = pilih rentang hari
-                        val dayA = if (layout.rows > 0 && down.position.y + scroll >= 0f &&
+                        val dayA = if (selection.active && layout.rows > 0 && down.position.y + scroll >= 0f &&
                             layout.rowCount[layout.rowAt(down.position.y + scroll)] < 0
                         ) days.dayOfCell.getOrElse(layout.rowFirst[layout.rowAt(down.position.y + scroll)]) { -1 } else -1
                         if (dayA >= 0) {
@@ -691,14 +722,46 @@ internal fun CoarseGrid(
                             return@awaitEachGesture
                         }
 
+                        // tahan satu foto lalu geser tanpa mengangkat jari: mulai mode select dan langsung seret-pilih
+                        val heldCell = host.cellAt(down.position.x, down.position.y)
+                        if (heldCell >= 0) {
+                            val res = awaitHold(down, slop, viewConfiguration.longPressTimeoutMillis)
+                            if (res == HoldLong) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val heldKeys = host.keysOfCell(heldCell)
+                                val fresh = !selection.active
+                                val wasSelected = heldKeys.isNotEmpty() && heldKeys.all { it in selectedNow }
+                                if (fresh) selection.start(heldKeys.firstOrNull())
+                                selector.begin(
+                                    DragSelectPrefs.style, down.position.x, down.position.y,
+                                    size.height.toFloat(), edge, forceAdd = fresh || !wasSelected
+                                )
+                                try {
+                                    while (true) {
+                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                        val ch = ev.changes.firstOrNull { it.id == down.id }
+                                        ev.changes.forEach { it.consume() } // ketukan setelah tahan tidak boleh membuka foto
+                                        if (ch == null || !ch.pressed) break
+                                        selector.move(ch.position.x, ch.position.y)
+                                    }
+                                } finally {
+                                    selector.finish()
+                                }
+                                return@awaitEachGesture
+                            }
+                            if (res != HoldMoved) return@awaitEachGesture
+                        }
+                        // di luar mode select, geser biasa = scroll
+                        if (!selection.active) return@awaitEachGesture
+
+                        // mode select: geser kiri-kanan = seret-pilih
                         var started = false
                         var vertical = false
-                        var job: Job? = null
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.changes.count { it.pressed } >= 2) {
                                 vertical = true
-                                if (started) { started = false; job?.cancel(); onMarquee(null) }
+                                if (started) { started = false; selector.finish() }
                             }
                             val c = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!started && !vertical) {
@@ -706,31 +769,10 @@ internal fun CoarseGrid(
                                 if (d.getDistance() > slop) {
                                     if (abs(d.x) > abs(d.y)) {
                                         started = true
-                                        anchorX = down.position.x
-                                        startY = down.position.y
-                                        curX = down.position.x
-                                        curY = down.position.y
-                                        scrolled = 0f
-                                        base = selectedNow
-                                        rectSet = emptySet()
-                                        val first = keyOf(layout.tileAt(down.position.x, down.position.y + scroll))
-                                        selectMode = first == null || first !in base
-                                        job = scope.launch {
-                                            while (true) {
-                                                delay(16)
-                                                val h = size.height.toFloat()
-                                                val dy = when {
-                                                    curY < edge -> -(edge - curY) / edge * 28f
-                                                    curY > h - edge -> (curY - (h - edge)) / edge * 28f
-                                                    else -> 0f
-                                                }
-                                                if (dy != 0f) {
-                                                    // dy > 0 = maju; ScrollableState memakai tanda sebaliknya
-                                                    scrolled += -scrollState.scrollBy(-dy)
-                                                    recompute()
-                                                }
-                                            }
-                                        }
+                                        selector.begin(
+                                            DragSelectPrefs.style, down.position.x, down.position.y,
+                                            size.height.toFloat(), edge, forceAdd = false
+                                        )
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     } else {
                                         vertical = true
@@ -738,14 +780,11 @@ internal fun CoarseGrid(
                                 }
                             }
                             if (started) {
-                                curX = c.position.x
-                                curY = c.position.y
-                                recompute()
+                                selector.move(c.position.x, c.position.y)
                                 c.consume()
                             }
                         } while (event.changes.any { it.pressed })
-                        job?.cancel()
-                        onMarquee(null)
+                        selector.finish()
                     }
                 }
                 // ketuk: pilih (mode select), langsung buka (sampai 12 kolom), atau kaca pembesar di foto yang diketuk (13+ kolom)
@@ -784,7 +823,7 @@ internal fun CoarseGrid(
                     val ts = l.ts
                     val lod = ThumbSheets.lodFor(ts)
                     // tile lebih besar dari thumbnail lembar (96px): pakai thumbnail tajam dari ThumbCache jika sudah ada
-                    val hiBucket = if (ts > ThumbSheets.CELL) ThumbCache.bucketFor(ts.roundToInt()) else 0
+                    val hiBucket = if (direct) ThumbCache.bucketFor(ts.roundToInt()) else 0
                     val firstRow = l.rowAt(sc)
                     // siapkan (dekode) lembar untuk baris di luar layar DULU, lalu gambar baris yang kelihatan.
                     // Urutan ini penting: lembar yang kelihatan jadi yang paling baru dipakai di cache,
@@ -796,11 +835,13 @@ internal fun CoarseGrid(
                         if (a >= 0) sheets.ensure(a / ThumbSheets.PER_SHEET, lod)
                         if (b >= 0) sheets.ensure(b / ThumbSheets.PER_SHEET, lod)
                     }
-                    val lastVisible = l.rowAt(sc + size.height)
-                    val ahead = l.rowAt(sc + size.height * 1.7f)
-                    for (pr in lastVisible + 1..ahead) prefetch(pr)
-                    val behind = l.rowAt((sc - size.height * 0.7f).coerceAtLeast(0f))
-                    for (pr in behind until firstRow) prefetch(pr)
+                    if (!(scattered && ts <= ThumbSheets.CELL)) {
+                        val lastVisible = l.rowAt(sc + size.height)
+                        val ahead = l.rowAt(sc + size.height * 1.7f)
+                        for (pr in lastVisible + 1..ahead) prefetch(pr)
+                        val behind = l.rowAt((sc - size.height * 0.7f).coerceAtLeast(0f))
+                        for (pr in behind until firstRow) prefetch(pr)
+                    }
                     var r = firstRow
                     while (r < l.rows) {
                         val top = l.rowTop[r] - sc
