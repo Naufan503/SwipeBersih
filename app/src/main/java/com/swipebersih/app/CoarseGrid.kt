@@ -632,7 +632,9 @@ internal fun CoarseGrid(
         if (vi < 0) return@LaunchedEffect
         val l = holder[0] ?: layout
         val y = l.yOfCell(vi)
-        if (y - scroll < 0f || y - scroll + l.ts > heightPx) {
+        // bar sistem muncul lagi saat viewer ditutup dan menggeser grid: beri jarak aman dari tepi
+        val m = with(density) { 72.dp.toPx() }
+        if (y - scroll < m || y - scroll + l.ts > heightPx - m) {
             scroll = (y - (heightPx - l.ts) / 2f).coerceIn(0f, maxScroll(l))
         }
     }

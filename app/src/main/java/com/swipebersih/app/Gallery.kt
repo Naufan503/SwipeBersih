@@ -150,7 +150,9 @@ internal fun groupErased(cells: List<Cell>, erased: Set<String>, expanded: Set<S
  * Foto hasil burst kamera yang berurutan (tanpa pembatas tanggal di antaranya, bukan media erase) dilipat jadi satu
  * [GroupCell] ber-flag burst. Anggota diurutkan menurut waktu pengambilan; yang terakhir jadi sampul dan yang dibuka dulu.
  */
-internal fun groupBursts(cells: List<Cell>, erased: Set<String>, collapse: Boolean = false): List<Cell> {
+internal fun groupBursts(
+    cells: List<Cell>, erased: Set<String>, collapse: Boolean = false, covers: MutableMap<String, String>? = null
+): List<Cell> {
     val out = ArrayList<Cell>(cells.size)
     var i = 0
     while (i < cells.size) {
@@ -167,6 +169,7 @@ internal fun groupBursts(cells: List<Cell>, erased: Set<String>, collapse: Boole
             while (at < run.first) { out += TileCell(seg[at]); at++ }
             val members = burstOrder(seg, run).map { seg[it] }
             // collapse (grid rapat): hanya foto sampul yang tampil sebagai tile biasa, anggota lain disembunyikan
+            if (collapse && covers != null) { val cv = members.last().key; for (x in members) covers[x.key] = cv }
             out += if (collapse) TileCell(members.last()) else GroupCell("b:" + members.first().key, members, burst = true)
             at = run.last + 1
         }
@@ -370,13 +373,18 @@ fun MediaGrid(
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     // foto burst kamera dilipat jadi satu tile (+jumlah); grid rapat tidak melipat apa pun
     val coarseGrouped = BurstPrefs.coarseGrouped(context)
-    val burstCells = remember(baseCells, erasedKeys, coarse, coarseGrouped) {
+    // (daftar sel, peta anggota burst -> sampulnya; peta hanya terisi di grid rapat yang melipat burst)
+    val burstMemo = remember(baseCells, erasedKeys, coarse, coarseGrouped) {
         CellMemo.get(1, arrayOf(baseCells, erasedKeys, coarse, coarseGrouped)) {
-            if (!coarse) groupBursts(baseCells, erasedKeys)
-            else if (coarseGrouped) groupBursts(baseCells, erasedKeys, collapse = true)
-            else baseCells
+            if (!coarse) Pair(groupBursts(baseCells, erasedKeys), emptyMap<String, String>())
+            else if (coarseGrouped) {
+                val cv = HashMap<String, String>()
+                Pair(groupBursts(baseCells, erasedKeys, collapse = true, covers = cv), cv as Map<String, String>)
+            } else Pair(baseCells, emptyMap<String, String>())
         }
     }
+    val burstCells = burstMemo.first
+    val coverOf = burstMemo.second
     val grouped = remember(burstCells, erasedKeys, expanded, coarse) {
         if (coarse || !hasErased) Grouped(burstCells, emptyMap()) else groupErased(burstCells, erasedKeys, expanded)
     }
@@ -404,20 +412,9 @@ fun MediaGrid(
         if (ViewerEvents.closed != seenClose) { seenClose = ViewerEvents.closed; markKey = LastViewed.take() }
     }
     // grid rapat yang melipat burst hanya punya tile sampul: penanda untuk anggota burst lain diarahkan ke sampulnya
-    val coarseMarkKey = remember(markKey, baseCells, erasedKeys, coarse, coarseGrouped) {
-        val k = markKey
-        if (k == null || !coarse || !coarseGrouped) k
-        else groupBursts(baseCells, erasedKeys).firstNotNullOfOrNull { c ->
-            if (c is GroupCell && c.burst && c.members.any { it.key == k }) c.members.last().key else null
-        } ?: k
-    }
-    val coarseViewKey = remember(ViewerEvents.viewing, baseCells, erasedKeys, coarse, coarseGrouped) {
-        val k = ViewerEvents.viewing
-        if (k == null || !coarse || !coarseGrouped) k
-        else groupBursts(baseCells, erasedKeys).firstNotNullOfOrNull { c ->
-            if (c is GroupCell && c.burst && c.members.any { it.key == k }) c.members.last().key else null
-        } ?: k
-    }
+    // (lookup peta yang sudah jadi, tanpa menghitung ulang burst di main thread)
+    val coarseMarkKey = markKey?.let { if (coarse) coverOf[it] ?: it else it }
+    val coarseViewKey = ViewerEvents.viewing?.let { if (coarse) coverOf[it] ?: it else it }
     var prevCols by remember { mutableIntStateOf(cols) }
     LaunchedEffect(cols) {
         // tiba di jumlah kolom tempat ketuk langsung membuka foto: border tepi berkedip
@@ -462,7 +459,9 @@ fun MediaGrid(
             snapshotFlow { state.layoutInfo.visibleItemsInfo.size }.first { it > 0 }
             val li = state.layoutInfo
             val vis = li.visibleItemsInfo.firstOrNull { it.index == mi }
-            val inView = vis != null && vis.offset.y >= 0 && vis.offset.y + vis.size.height <= li.viewportSize.height
+            // bar sistem muncul lagi saat viewer ditutup dan menggeser grid: beri jarak aman dari tepi
+            val m = with(density) { 72.dp.roundToPx() }
+            val inView = vis != null && vis.offset.y >= m && vis.offset.y + vis.size.height <= li.viewportSize.height - m
             if (!inView) state.scrollToItem(mi, -(li.viewportSize.height / 2 - (li.viewportSize.width / cols) / 2))
         }
         // kembali dari grid rapat: lanjut dari sel di tengah layar terakhir
