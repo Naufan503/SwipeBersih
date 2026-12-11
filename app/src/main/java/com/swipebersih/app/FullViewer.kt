@@ -12,6 +12,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -116,13 +118,62 @@ private fun Modifier.rotated(deg: Int): Modifier = if (deg == 0) this else this.
     }
 }
 
+/** Hasil kerja berat pembukaan viewer (saring daftar + lipat burst) yang dihitung di thread latar. */
+private class ViewerPrep(
+    val snapshot: List<Media>, val existing: Set<String>, val erased: Set<String>, val restore: Boolean,
+    val visible: List<Media>, val pages: List<VPage>
+)
+
+/**
+ * Pintu masuk viewer. Menyaring seluruh daftar dan melipat burst itu berat di main thread (makin banyak media makin
+ * lama layar diam setelah diklik), jadi dihitung di thread latar. Sementara itu langsung tampil preview dari cache.
+ */
+@Composable
+fun FullViewer(
+    snapshot: List<Media>,
+    startKey: String,
+    existing: Set<String>,
+    erased: Set<String>,
+    store: Store,
+    onClose: () -> Unit,
+    onErase: (Media) -> Unit,
+    onRestore: (String) -> Unit,
+    favs: Set<String>,
+    onFav: (Media) -> Unit,
+    onCopy: (Media) -> Unit,
+    onCut: (Media) -> Unit,
+    onPage: (String) -> Unit = {},
+    onLocate: (Media, Boolean) -> Unit = { _, _ -> },
+    restoreMode: Boolean = false
+) {
+    val prep by produceState<ViewerPrep?>(null) {
+        value = withContext(Dispatchers.Default) {
+            val vis = snapshot.filter { it.key in existing && (it.key in erased) == restoreMode }
+            ViewerPrep(snapshot, existing, erased, restoreMode, vis, if (vis.isEmpty()) emptyList() else buildPages(vis, restoreMode))
+        }
+    }
+    val p = prep
+    if (p == null) {
+        val preview = remember(startKey) { ThumbCache.best(startKey)?.asImageBitmap() }
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            if (preview != null) Image(preview, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        }
+        return
+    }
+    FullViewerBody(
+        p, snapshot, startKey, existing, erased, store, onClose, onErase, onRestore, favs, onFav, onCopy, onCut,
+        onPage, onLocate, restoreMode
+    )
+}
+
 /**
  * Viewer layar penuh ala galeri. [snapshot] = daftar saat dibuka; item yang sudah ditandai erase
  * disembunyikan, dan kembali muncul jika di-undo.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun FullViewer(
+private fun FullViewerBody(
+    prep: ViewerPrep?,
     snapshot: List<Media>,
     startKey: String,
     existing: Set<String>,
@@ -152,8 +203,11 @@ fun FullViewer(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
 
+    // Pertama kali memakai hasil hitungan latar (ViewerPrep); kalau input berubah (mis. erase) dihitung ulang seperti biasa
     val visible = remember(snapshot, existing, erased, restoreMode) {
-        snapshot.filter { it.key in existing && (it.key in erased) == restoreMode }
+        prep?.takeIf { it.snapshot === snapshot && it.existing === existing && it.erased === erased && it.restore == restoreMode }
+            ?.visible
+            ?: snapshot.filter { it.key in existing && (it.key in erased) == restoreMode }
     }
     if (visible.isEmpty()) {
         LaunchedEffect(Unit) { onClose() }
@@ -161,7 +215,9 @@ fun FullViewer(
     }
 
     // foto burst dilipat jadi satu halaman; picks = foto yang sedang dipilih di tiap halaman burst
-    val pages = remember(visible, restoreMode) { buildPages(visible, restoreMode) }
+    val pages = remember(visible, restoreMode) {
+        prep?.takeIf { it.visible === visible }?.pages ?: buildPages(visible, restoreMode)
+    }
     val picks = remember { mutableStateMapOf<String, String>() }
     val start = remember {
         val i = pages.indexOfFirst { p -> p.members.any { it.key == startKey } }.coerceAtLeast(0)
