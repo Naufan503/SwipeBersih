@@ -76,6 +76,7 @@ import coil.request.ImageRequest
 import coil.size.Scale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -124,9 +125,21 @@ private class ViewerPrep(
     val visible: List<Media>, val pages: List<VPage>
 )
 
+/** Jumlah media di kiri dan kanan foto yang dibuka untuk daftar awal viewer (sisanya menyusul di latar belakang). */
+private const val ViewerWindow = 60
+
+private fun makePrep(list: List<Media>, existing: Set<String>, erased: Set<String>, restore: Boolean): ViewerPrep {
+    val vis = list.filter { it.key in existing && (it.key in erased) == restore }
+    return ViewerPrep(list, existing, erased, restore, vis, if (vis.isEmpty()) emptyList() else buildPages(vis, restore))
+}
+
 /**
- * Pintu masuk viewer. Menyaring seluruh daftar dan melipat burst itu berat di main thread (makin banyak media makin
- * lama layar diam setelah diklik), jadi dihitung di thread latar. Sementara itu langsung tampil preview dari cache.
+ * Pintu masuk viewer, dua tahap supaya langsung bisa disentuh walau galeri berisi ribuan media:
+ * 1) daftar pendek (sekitar foto yang dibuka, [ViewerWindow] ke kiri dan kanan) dihitung seketika di thread latar,
+ *    viewer langsung hidup dengan daftar ini;
+ * 2) daftar penuh dihitung diam-diam di thread latar, lalu ditukar masuk saat tidak ada geseran
+ *    (lihat FullViewerBody). Menyaring daftar dan melipat burst di seluruh galeri itu berat, jadi tidak pernah
+ *    dikerjakan di main thread.
  */
 @Composable
 fun FullViewer(
@@ -146,13 +159,16 @@ fun FullViewer(
     onLocate: (Media, Boolean) -> Unit = { _, _ -> },
     restoreMode: Boolean = false
 ) {
-    val prep by produceState<ViewerPrep?>(null) {
+    val first by produceState<ViewerPrep?>(null) {
         value = withContext(Dispatchers.Default) {
-            val vis = snapshot.filter { it.key in existing && (it.key in erased) == restoreMode }
-            ViewerPrep(snapshot, existing, erased, restoreMode, vis, if (vis.isEmpty()) emptyList() else buildPages(vis, restoreMode))
+            val at = snapshot.indexOfFirst { it.key == startKey }.coerceAtLeast(0)
+            val lo = (at - ViewerWindow).coerceAtLeast(0)
+            val hi = (at + ViewerWindow + 1).coerceAtMost(snapshot.size)
+            val win = if (lo == 0 && hi == snapshot.size) snapshot else ArrayList(snapshot.subList(lo, hi))
+            makePrep(win, existing, erased, restoreMode)
         }
     }
-    val p = prep
+    val p = first
     if (p == null) {
         val preview = remember(startKey) { ThumbCache.best(startKey)?.asImageBitmap() }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -160,8 +176,15 @@ fun FullViewer(
         }
         return
     }
+    // Tahap 2: daftar penuh. Dihitung ulang kalau existing/erased berubah selama menunggu.
+    val full by produceState<ViewerPrep?>(null, p, existing, erased) {
+        value = if (p.snapshot === snapshot) null else withContext(Dispatchers.Default) {
+            delay(400) // beri jalan dulu untuk dekode foto yang sedang dibuka
+            makePrep(snapshot, existing, erased, restoreMode)
+        }
+    }
     FullViewerBody(
-        p, snapshot, startKey, existing, erased, store, onClose, onErase, onRestore, favs, onFav, onCopy, onCut,
+        p, full, startKey, existing, erased, store, onClose, onErase, onRestore, favs, onFav, onCopy, onCut,
         onPage, onLocate, restoreMode
     )
 }
@@ -173,8 +196,8 @@ fun FullViewer(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FullViewerBody(
-    prep: ViewerPrep?,
-    snapshot: List<Media>,
+    prep0: ViewerPrep,
+    fullPrep: ViewerPrep?,
     startKey: String,
     existing: Set<String>,
     erased: Set<String>,
@@ -203,9 +226,13 @@ private fun FullViewerBody(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
 
-    // Pertama kali memakai hasil hitungan latar (ViewerPrep); kalau input berubah (mis. erase) dihitung ulang seperti biasa
+    // Daftar yang sedang dipakai: mulai dari daftar pendek, ditukar ke daftar penuh saat sudah siap dan tidak ada geseran
+    var active by remember { mutableStateOf(prep0) }
+    // Kunci halaman yang sedang dilihat saat penukaran daftar; non-null selama penukaran berlangsung
+    var swapKey by remember { mutableStateOf<String?>(null) }
+    val snapshot = active.snapshot
     val visible = remember(snapshot, existing, erased, restoreMode) {
-        prep?.takeIf { it.snapshot === snapshot && it.existing === existing && it.erased === erased && it.restore == restoreMode }
+        active.takeIf { it.snapshot === snapshot && it.existing === existing && it.erased === erased && it.restore == restoreMode }
             ?.visible
             ?: snapshot.filter { it.key in existing && (it.key in erased) == restoreMode }
     }
@@ -216,7 +243,7 @@ private fun FullViewerBody(
 
     // foto burst dilipat jadi satu halaman; picks = foto yang sedang dipilih di tiap halaman burst
     val pages = remember(visible, restoreMode) {
-        prep?.takeIf { it.visible === visible }?.pages ?: buildPages(visible, restoreMode)
+        active.takeIf { it.visible === visible }?.pages ?: buildPages(visible, restoreMode)
     }
     val picks = remember { mutableStateMapOf<String, String>() }
     val start = remember {
@@ -226,6 +253,25 @@ private fun FullViewerBody(
     }
     val pagerState = rememberPagerState(initialPage = start) { pages.size }
     fun pageVideo(i: Int): Boolean = pages.getOrNull(i)?.members?.first()?.isVideo == true
+
+    // Tukar ke daftar penuh: hanya kalau hasilnya cocok dengan existing/erased sekarang dan pager sedang diam.
+    // Posisi dijaga lewat kunci foto yang sedang dilihat; pager disembunyikan selama penukaran supaya tidak ada
+    // frame yang menampilkan foto lain.
+    val pagesNow by rememberUpdatedState(pages)
+    LaunchedEffect(fullPrep, existing, erased) {
+        val fp = fullPrep ?: return@LaunchedEffect
+        if (fp.existing !== existing || fp.erased !== erased || fp.restore != restoreMode || fp === active) return@LaunchedEffect
+        snapshotFlow { pagerState.isScrollInProgress }.first { !it }
+        swapKey = pagesNow.getOrNull(pagerState.currentPage)?.members?.firstOrNull()?.key ?: ""
+        active = fp
+    }
+    LaunchedEffect(active) {
+        val k = swapKey ?: return@LaunchedEffect
+        val idx = if (k.isEmpty()) 0 else pages.indexOfFirst { p -> p.members.any { it.key == k } }.coerceAtLeast(0)
+        pagerState.scrollToPage(idx)
+        withFrameNanos { }
+        swapKey = null
+    }
 
     // Tahap 1 -> tahap 2: false selama transisi buka berjalan (frame pertama hanya preview dari cache);
     // true setelah frame pertama tergambar + ViewerSettleMs, baru dekode tajam / TiledImage dimulai
@@ -462,7 +508,7 @@ private fun FullViewerBody(
         Box(Modifier.fillMaxSize().rotated(orient)) {
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (swapKey != null) 0f else 1f },
                 pageSpacing = 8.dp,
                 // video hanya bisa digeser saat UI tampil (potret dan landscape sama)
                 userScrollEnabled = !zoomed && (uiVisible || !isVideo),
