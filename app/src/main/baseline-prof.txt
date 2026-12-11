@@ -1,0 +1,13 @@
+# Baseline profile: kelas / fungsi yang dikompilasi lebih dulu supaya cold start tidak memakai interpreter.
+HSPLandroidx/compose/**;->**(**)**
+HSPLandroidx/activity/**;->**(**)**
+HSPLandroidx/lifecycle/**;->**(**)**
+HSPLandroidx/core/**;->**(**)**
+HSPLandroidx/media3/**;->**(**)**
+HSPLcoil/**;->**(**)**
+HSPLcom/swipebersih/app/**;->**(**)**
+Landroidx/compose/**;
+Landroidx/activity/**;
+Landroidx/lifecycle/**;
+Lcoil/**;
+Lcom/swipebersih/app/**;
