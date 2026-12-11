@@ -129,9 +129,17 @@ private class ViewerPrep(
  * [fold] = false: tiap media satu halaman (murah, O(n) sederhana). true: foto burst dilipat jadi satu halaman
  * (deteksi burst + pengurutan, berat untuk ribuan media).
  */
-private fun makePrep(list: List<Media>, existing: Set<String>, erased: Set<String>, restore: Boolean, fold: Boolean): ViewerPrep {
+private fun makePrep(
+    list: List<Media>, existing: Set<String>, erased: Set<String>, restore: Boolean, fold: Boolean, startKey: String = ""
+): ViewerPrep {
     val vis = list.filter { it.key in existing && (it.key in erased) == restore }
-    val pages = if (vis.isEmpty()) emptyList() else if (fold) buildPages(vis, restore) else vis.map { VPage(listOf(it)) }
+    val pages = when {
+        vis.isEmpty() -> emptyList()
+        fold -> buildPages(vis, restore)
+        // Tahap 1: burst di sekitar media yang dibuka sudah dilipat sejak frame pertama (murah: hanya satu jendela kecil),
+        // jadi strip burst langsung ada dan tidak menunggu daftar penuh.
+        else -> buildPagesAround(vis, startKey, restore)
+    }
     return ViewerPrep(list, existing, erased, restore, vis, pages)
 }
 
@@ -163,7 +171,7 @@ fun FullViewer(
 ) {
     val first by produceState<ViewerPrep?>(null) {
         value = withContext(Dispatchers.Default) {
-            makePrep(snapshot, existing, erased, restoreMode, fold = false)
+            makePrep(snapshot, existing, erased, restoreMode, fold = false, startKey = startKey)
         }
     }
     val p = first
@@ -276,9 +284,12 @@ private fun FullViewerBody(
                 !vid
             }
         }.first { it }
-        val k = pagesNow.getOrNull(pagerState.currentPage)?.members?.firstOrNull()?.key
+        // foto yang SEDANG tampil (bukan anggota pertama halamannya): kalau halaman ini burst baru yang tadinya
+        // terpisah-pisah, foto inilah yang harus tetap terpilih setelah penukaran
+        val k = pagesNow.getOrNull(pagerState.currentPage)?.selected(picks)?.key
         val at = if (k == null) -1 else fp.pages.indexOfFirst { p -> p.members.any { it.key == k } }
         if (at < 0) return@LaunchedEffect // posisi tidak ketemu: jangan menukar (jangan pernah loncat ke awal)
+        if (fp.pages[at].isBurst) picks[fp.pages[at].key] = k!!
         swapStart = at
         swapGen++
         active = fp
@@ -757,6 +768,26 @@ private fun buildPages(list: List<Media>, noBurst: Boolean): List<VPage> {
             i++
         }
     }
+    return out
+}
+
+/**
+ * Lipat burst hanya di jendela kecil di sekitar [startKey]; sisanya satu media satu halaman. Burst yang terpotong di tepi
+ * jendela dibiarkan terpisah (daftar penuh yang melipatnya nanti), supaya anggotanya tidak pernah terlipat sebagian.
+ */
+private fun buildPagesAround(list: List<Media>, startKey: String, noBurst: Boolean): List<VPage> {
+    val at = if (noBurst) -1 else list.indexOfFirst { it.key == startKey }
+    if (at < 0) return list.map { VPage(listOf(it)) }
+    val lo = (at - 48).coerceAtLeast(0)
+    val hi = (at + 49).coerceAtMost(list.size)
+    val out = ArrayList<VPage>(list.size)
+    for (i in 0 until lo) out += VPage(listOf(list[i]))
+    val win = buildPages(list.subList(lo, hi), false)
+    for ((idx, pg) in win.withIndex()) {
+        val cutEdge = pg.isBurst && ((idx == 0 && lo > 0) || (idx == win.lastIndex && hi < list.size))
+        if (cutEdge) pg.members.forEach { out += VPage(listOf(it)) } else out += pg
+    }
+    for (i in hi until list.size) out += VPage(listOf(list[i]))
     return out
 }
 

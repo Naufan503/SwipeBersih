@@ -401,6 +401,14 @@ fun MediaGrid(
     LaunchedEffect(ViewerEvents.closed) {
         if (ViewerEvents.closed != seenClose) { seenClose = ViewerEvents.closed; markKey = LastViewed.take() }
     }
+    // grid rapat yang melipat burst hanya punya tile sampul: penanda untuk anggota burst lain diarahkan ke sampulnya
+    val coarseMarkKey = remember(markKey, baseCells, erasedKeys, coarse, coarseGrouped) {
+        val k = markKey
+        if (k == null || !coarse || !coarseGrouped) k
+        else groupBursts(baseCells, erasedKeys).firstNotNullOfOrNull { c ->
+            if (c is GroupCell && c.burst && c.members.any { it.key == k }) c.members.last().key else null
+        } ?: k
+    }
     var prevCols by remember { mutableIntStateOf(cols) }
     LaunchedEffect(cols) {
         // tiba di jumlah kolom tempat ketuk langsung membuka foto: border tepi berkedip
@@ -426,7 +434,7 @@ fun MediaGrid(
                 cells = cells, sheets = sheets, cols = cols, colsF = colsF, gridState = state, selection = selection,
                 widthPx = constraints.maxWidth.toFloat(), heightPx = constraints.maxHeight.toFloat(),
                 onMarquee = { marquee = it }, blink = { blink() },
-                days = days, onOpen = onOpen, markKey = markKey, onMarkDone = { markKey = null }
+                days = days, onOpen = onOpen, markKey = coarseMarkKey, onMarkDone = { markKey = null }
             )
         } else {
         // catat terus kunci sel di tengah layar (indeks grid biasa tidak bisa dipakai grid rapat: daftar selnya
@@ -446,8 +454,10 @@ fun MediaGrid(
                 }
             }
             // kembali dari viewer: bawa foto terakhir dilihat ke layar (jika di luar layar) lalu kedipkan border-nya
-            if (markKey != null) {
-                val mi = cells.indexOfFirst { (it is TileCell && it.m.key == markKey) || (it is GroupCell && it.members.any { x -> x.key == markKey }) }
+            // efek di atas (yang mengisi markKey) bisa belum jalan: ambil langsung dari LastViewed kalau markKey masih kosong
+            val mk = markKey ?: LastViewed.take()
+            if (mk != null) {
+                val mi = cells.indexOfFirst { (it is TileCell && it.m.key == mk) || (it is GroupCell && it.members.any { x -> x.key == mk }) }
                 if (mi >= 0) {
                     snapshotFlow { state.layoutInfo.visibleItemsInfo.size }.first { it > 0 }
                     val li = state.layoutInfo
