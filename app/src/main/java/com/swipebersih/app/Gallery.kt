@@ -381,7 +381,7 @@ fun MediaGrid(
     val cells = grouped.cells
     val groupOf = grouped.groupOf
     val coarseNow by rememberUpdatedState(coarse)
-    val cellsNow by rememberUpdatedState(cells)
+    val anchorCellsNow by rememberUpdatedState(cells)
     SideEffect { selection.erasedKeys = erasedKeys }
     // set lembar yang sedang dilihat dibuat lebih dulu kalau pembuatan di latar belakang belum selesai
     LaunchedEffect(sheets) { ThumbSheets.prefer(sheets) }
@@ -436,7 +436,7 @@ fun MediaGrid(
             onDispose {
                 if (coarseNow) {
                     val i = gridCenterAnchor(state)
-                    cellsNow.getOrNull(i)?.let { GridAnchors.put(state, cellKeyOf(it)) }
+                    anchorCellsNow.getOrNull(i)?.let { GridAnchors.put(state, cellKeyOf(it)) }
                 }
             }
         }
