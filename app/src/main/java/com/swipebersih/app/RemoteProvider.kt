@@ -80,7 +80,7 @@ class RemoteProvider : ContentProvider() {
         val file = File(dir, "${id}_${m.size}_${m.date}_$size.jpg")
         if (!file.exists()) {
             val bytes = try { Remote.thumb(id, size) } catch (e: Exception) { throw FileNotFoundException(e.message) }
-            val tmp = File.createTempFile("t", null, dir)
+            val tmp = File.createTempFile("thumb", null, dir)
             tmp.writeBytes(bytes)
             tmp.renameTo(file)
         }

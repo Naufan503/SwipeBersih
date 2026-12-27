@@ -47,7 +47,7 @@ object Remote {
         val dir = File(context.cacheDir, "remote_thumbs2").apply { mkdirs() }
         val file = File(dir, "${id}_${m.size}_${m.date}_$size.jpg")
         if (!file.exists()) {
-            val tmp = File.createTempFile("t", null, dir)
+            val tmp = File.createTempFile("thumb", null, dir)
             tmp.writeBytes(thumb(id, size))
             tmp.renameTo(file)
         }
