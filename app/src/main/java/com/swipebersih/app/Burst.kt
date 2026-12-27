@@ -143,7 +143,7 @@ internal fun OutlinedLabel(text: String, style: TextStyle, modifier: Modifier = 
 internal object BurstPrefs {
     private var state: MutableState<Boolean>? = null
 
-    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("marks", Context.MODE_PRIVATE)
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("marks" + Remote.suffix, Context.MODE_PRIVATE)
 
     private fun state(context: Context): MutableState<Boolean> =
         state ?: mutableStateOf(prefs(context).getBoolean("burstCoarse", true)).also { state = it }

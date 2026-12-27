@@ -117,5 +117,16 @@
                 <data android:pathPattern=".*\\..*\\..*\\.MOV" />
             </intent-filter>
         </activity>
+
+        <!-- Mode Viewer: proses terpisah supaya tidak bercampur dengan galeri HP -->
+        <activity android:name=".RemoteActivity" android:exported="true" android:label="Pilah Viewer"
+            android:process=":viewer" android:taskAffinity=".viewer" android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <provider android:name=".RemoteProvider" android:authorities="${applicationId}.remote"
+            android:process=":viewer" android:exported="false" android:grantUriPermissions="true" />
     </application>
 </manifest>

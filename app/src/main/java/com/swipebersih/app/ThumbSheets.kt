@@ -265,7 +265,7 @@ class SheetSet internal constructor(
 
     private fun ensureLoaded(context: Context) {
         if (loaded) return
-        val d = File(context.filesDir, dirName).also { it.mkdirs() }
+        val d = File(context.filesDir, dirName + Remote.suffix).also { it.mkdirs() }
         dir = d
         val f = File(d, "index.bin")
         if (f.exists()) {

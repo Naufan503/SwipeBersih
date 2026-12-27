@@ -67,18 +67,20 @@ private data class ViewerReq(val list: List<Media>, val startKey: String, val re
 private data class SwipeReq(val kind: Int, val folder: String?, val initialFolder: String? = null)
 
 @Composable
-fun App() {
+fun App(header: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     val store = remember { Store(context) }
     val scope = rememberCoroutineScope()
 
     val pick = LocalPick.current
+    // Mode Viewer (file di laptop): tidak membaca / menulis cache sesi galeri HP
+    val remote = Remote.active
     // Sesi terakhir: kalau app ditutup saat berada di dalam sebuah folder album, buka lagi folder itu.
     // Selain itu (Foto & Video, Favorit, daftar Album, Erase) = tampilan default Foto & Video. Mode pilih selalu default.
-    val restoreFolder = remember { if (pick == null) store.lastFolder else null }
-    val restoreAlbumTab = remember { pick == null && (store.lastAlbumTab || store.lastFolder != null) }
+    val restoreFolder = remember { if (pick == null && !remote) store.lastFolder else null }
+    val restoreAlbumTab = remember { pick == null && !remote && (store.lastAlbumTab || store.lastFolder != null) }
     // Snapshot layar pertama dari sesi sebelumnya (file kecil di disk): layar tampil tanpa menunggu MediaStore
-    val snapshot = remember { if (pick == null) StartSnapshot.load(context) else null }
+    val snapshot = remember { if (pick == null && !remote) StartSnapshot.load(context) else null }
     // Bagian layar pertama (per tampilan, sudah urut sesuai pilihan terakhir) selama daftar lengkap belum siap
     var partial by remember { mutableStateOf(snapshot) }
     var all by remember {
@@ -164,7 +166,13 @@ fun App() {
     }
 
     fun reload() {
-        scope.launch { all = withContext(Dispatchers.IO) { loadMedia(context) }; fullLoaded = true }
+        scope.launch {
+            val list = withContext(Dispatchers.IO) { runCatching { loadMedia(context) }.getOrNull() }
+            if (list == null) { toast("Laptop tidak terjangkau"); return@launch }
+            all = list
+            if (remote) { favs = store.favs(); erased = store.erased() }
+            fullLoaded = true
+        }
     }
     // Muat ulang saat app dibuka lagi (ada foto baru / terhapus di luar app).
     // Saat cold start dilewati: pemuatan bertahap di bawah yang mengurusnya.
@@ -175,7 +183,7 @@ fun App() {
     // 2) setelah layar pertama tergambar, baru seluruh media dimuat di latar belakang dan menggantikan daftar sebagian
     LaunchedEffect(Unit) {
         // Tanpa snapshot (peluncuran pertama) atau snapshot bukan untuk folder yang dipulihkan: query kecil dulu
-        val needQuick = snapshot == null || (restoreFolder != null && snapshot.folder != restoreFolder)
+        val needQuick = !remote && (snapshot == null || (restoreFolder != null && snapshot.folder != restoreFolder))
         if (needQuick) {
             val quick = withContext(Dispatchers.IO) {
                 loadMediaQuick(context, QuickCount, restoreFolder, store.favs(), store.mediaSortEnum, store.favSortEnum, store.albumSortEnum)
@@ -193,13 +201,15 @@ fun App() {
             startLog("layar pertama tergambar")
             delay(250)
         }
-        val full = withContext(Dispatchers.IO) { loadMedia(context) }
+        val full = withContext(Dispatchers.IO) { runCatching { loadMedia(context) }.getOrNull() }
+            ?: Remote.items.values.toList()
         startLog("daftar lengkap dimuat: ${full.size}")
         // Folder terakhir sudah tidak ada / kosong: tampilkan daftar album
         if (restoreFolder != null && full.none { it.folder == restoreFolder && it.key !in erased }) {
             album = null
         }
         all = full
+        if (remote) erased = store.erased()
         fullLoaded = true
     }
 
@@ -212,6 +222,13 @@ fun App() {
     }
 
     fun update(newErased: Set<String>, newKept: Set<String>) {
+        // Mode Viewer: mengembalikan item yang sudah ada di .trash laptop
+        val back = if (remote) (erased - newErased).filter { it in Remote.trashed } else emptyList()
+        if (back.isNotEmpty()) scope.launch {
+            withContext(Dispatchers.IO) { runCatching { Remote.restore(back) } }
+                .onFailure { toast("Gagal mengembalikan, cek koneksi") }
+            reload()
+        }
         val now = System.currentTimeMillis()
         val at = HashMap<String, Long>()
         for (k in newErased) {
@@ -241,7 +258,20 @@ fun App() {
             pending = emptyList()
         }
     }
-    request = { list ->
+    // Mode Viewer: konfirmasi ada di tab Erase, file dipindah ke .trash di laptop
+    request = fun(list: List<Media>) {
+        if (remote) {
+            // Yang masih di folder asli dipindah ke .trash; hapus permanen hanya kalau semua pilihan sudah di .trash
+            val live = list.map { it.key }.filter { it !in Remote.trashed }
+            scope.launch {
+                val n = withContext(Dispatchers.IO) {
+                    runCatching { if (live.isNotEmpty()) Remote.trash(live) else Remote.delete(list.map { it.key }) }.getOrNull()
+                }
+                toast(if (n == null) "Gagal, cek koneksi ke laptop" else if (live.isNotEmpty()) "$n file dipindah ke trash" else "$n file dihapus permanen")
+                reload()
+            }
+            return
+        }
         pending = list
         val intent = MediaStore.createDeleteRequest(context.contentResolver, list.take(500).map { it.uri })
         deleteLauncher.launch(IntentSenderRequest.Builder(intent.intentSender).build())
@@ -287,6 +317,16 @@ fun App() {
 
     fun paste(folder: String) {
         val c = clipboard ?: return
+        if (remote) {
+            val dir = media.firstOrNull { it.folder == folder && it.key !in Remote.trashed }?.relPath ?: folder
+            scope.launch {
+                val n = withContext(Dispatchers.IO) { runCatching { Remote.paste(c.items.map { it.key }, dir, c.cut) }.getOrNull() }
+                toast(if (n == null) "Gagal, cek koneksi ke laptop" else "$n file ${if (c.cut) "dipindah" else "disalin"}")
+                clipboard = null
+                reload()
+            }
+            return
+        }
         val dests = c.items.map { destRelPath(it, folder, media) }
         if (dests.any { it == null }) { toast("Folder tujuan tidak dikenali"); return }
         if (c.items.indices.all { c.items[it].relPath == dests[it] }) { toast("File sudah ada di folder ini"); return }
@@ -316,12 +356,22 @@ fun App() {
         toast((if (cut) "Dipotong " else "Disalin ") + "${list.size} file. Buka Album tujuan, ketuk ikon tempel")
     }
 
-    fun setFavs(f: Set<String>) { favs = f; store.saveFavs(f) }
+    fun setFavs(f: Set<String>) {
+        val added = f - favs
+        val removed = favs - f
+        favs = f
+        store.saveFavs(f)
+        if (remote) scope.launch(Dispatchers.IO) {
+            runCatching { Remote.setFav(added, true); Remote.setFav(removed, false) }
+                .onFailure { withContext(Dispatchers.Main) { toast("Favorit belum tersimpan di laptop") } }
+        }
+    }
     fun toggleFav(list: List<Media>) {
         val ks = list.mapTo(HashSet()) { it.key }
         if (ks.all { it in favs }) setFavs(favs - ks) else setFavs(favs + ks)
     }
     fun favCopyAll(unmark: Boolean) {
+        if (remote) { toast("Salin / pindah belum tersedia di mode Viewer"); return }
         // sama dengan yang tampil di layar Favorit (ikut filter Video / Foto)
         val list = media.filter { it.key in favs && it.key !in erased && filter.accepts(it) }
         scope.launch {
@@ -334,6 +384,7 @@ fun App() {
         }
     }
     fun favCutAll() {
+        if (remote) { toast("Salin / pindah belum tersedia di mode Viewer"); return }
         val list = media.filter { it.key in favs && it.key !in erased && filter.accepts(it) }
         if (list.isEmpty()) return
         moving = list to "Favorite"
@@ -346,7 +397,7 @@ fun App() {
     if (swipeReq != null) {
         val scoped = remember(media, swipeReq) {
             media.filter {
-                (swipeReq.folder == null || it.folder == swipeReq.folder) &&
+                it.key !in Remote.trashed && (swipeReq.folder == null || it.folder == swipeReq.folder) &&
                     when (swipeReq.kind) { 1 -> !it.isVideo; 2 -> it.isVideo; else -> true }
             }
         }
@@ -382,7 +433,7 @@ fun App() {
     // Favorit dan Album mengikuti tombol Video / Foto di bar bawah: Video saja = hanya video, Foto saja = hanya foto,
     // tidak aktif (semua) = tampil semua
     // Sebelum daftar lengkap siap, daftar album diambil dari cache sesi sebelumnya (jumlah media di daftar sebagian belum benar)
-    val cachedAlbums = remember { if (pick == null) AlbumCache.load(context) else null }
+    val cachedAlbums = remember { if (pick == null && !remote) AlbumCache.load(context) else null }
     val albums = remember(visible, filter, fullLoaded) {
         if (!fullLoaded && filter == MediaFilter.ALL && cachedAlbums != null) cachedAlbums
         else visible.filter { filter.accepts(it) }.groupBy { it.folder }
@@ -390,11 +441,11 @@ fun App() {
             .sortedByDescending { it.cover.date }
     }
     LaunchedEffect(albums, fullLoaded, filter) {
-        if (fullLoaded && filter == MediaFilter.ALL && pick == null) withContext(Dispatchers.IO) { AlbumCache.save(context, albums) }
+        if (fullLoaded && filter == MediaFilter.ALL && pick == null && !remote) withContext(Dispatchers.IO) { AlbumCache.save(context, albums) }
     }
     // Simpan snapshot layar pertama untuk sesi berikutnya (setelah perubahan tenang 1,5 detik)
     LaunchedEffect(sortedAll, favs, tab, album, fullLoaded) {
-        if (!fullLoaded || pick != null) return@LaunchedEffect
+        if (!fullLoaded || pick != null || remote) return@LaunchedEffect
         delay(1500)
         val folderName = if (tab == HomeTab.ALBUM) album else null
         withContext(Dispatchers.IO) {
@@ -403,7 +454,7 @@ fun App() {
     }
     // Urutan diganti lalu app langsung ditutup: simpan lagi saat app ke background supaya snapshot ikut urutan terbaru
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        if (fullLoaded && pick == null) {
+        if (fullLoaded && pick == null && !remote) {
             val folderName = if (tab == HomeTab.ALBUM) album else null
             val vis = sortedAll
             val fv = favs
@@ -427,6 +478,14 @@ fun App() {
             // tertutup viewer penuh: tetap tersusun (supaya instan saat kembali) tapi tidak digambar ulang tiap frame
             .drawWithContent { if (viewer == null) drawContent() }
     ) {
+        header()
+        if (remote) RemoteTransferRow(
+            clipboard,
+            folder = album?.takeIf { tab == HomeTab.ALBUM }
+                ?.let { name -> media.firstOrNull { it.folder == name && it.key !in Remote.trashed }?.relPath }
+                ?: "Dari HP",
+            onDone = { clipboard = null; reload() }
+        )
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
                 HomeTab.MEDIA -> {

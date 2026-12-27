@@ -1,0 +1,170 @@
+package com.swipebersih.app
+
+import android.content.Context
+import android.net.Uri
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Mode Viewer: media ada di laptop (server/pilah_server.py). Hanya aktif di proses ":viewer",
+ * jadi galeri HP di proses utama tidak tersentuh. Semua fungsi jaringan dipanggil di luar main thread.
+ */
+object Remote {
+    @Volatile var active = false
+        private set
+    @Volatile private var base = ""
+    @Volatile private var pin = ""
+    var serverName = ""
+        private set
+
+    /** Daftar terakhir: id -> media (dipakai RemoteProvider). */
+    @Volatile var items: Map<Long, Media> = emptyMap()
+        private set
+
+    /** Key media yang sudah ada di .trash laptop. */
+    @Volatile var trashed: Set<String> = emptySet()
+        private set
+
+    /** Akhiran nama penyimpanan supaya tanda dan cache tidak bercampur dengan galeri HP. */
+    val suffix: String get() = if (active) "_remote" else ""
+
+    private fun open(path: String): HttpURLConnection =
+        (URL(base + path).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 60000
+            setRequestProperty("X-Pin", pin)
+        }
+
+    private fun check(c: HttpURLConnection, vararg ok: Int) {
+        val code = c.responseCode
+        if (code in ok) return
+        c.disconnect()
+        throw IOException(
+            when (code) {
+                401 -> "PIN salah"
+                429 -> "Terlalu banyak PIN salah, tunggu 1 menit"
+                else -> "Server menjawab $code"
+            }
+        )
+    }
+
+    private fun get(path: String): ByteArray {
+        val c = open(path)
+        check(c, 200)
+        return c.inputStream.use { it.readBytes() }
+    }
+
+    fun connect(context: Context, address: String, code: String): List<Media> {
+        var a = address.trim().removePrefix("http://").trimEnd('/')
+        if (':' !in a) a += ":8765"
+        base = "http://$a"
+        pin = code.trim()
+        val list = fetch(context)
+        active = true
+        return list
+    }
+
+    fun disconnect() {
+        active = false
+        items = emptyMap()
+    }
+
+    /** Ambil daftar dari laptop; favorit mengikuti laptop. */
+    fun fetch(context: Context): List<Media> {
+        val o = JSONObject(String(get("/list")))
+        serverName = o.getString("name")
+        val a = o.getJSONArray("items")
+        val map = LinkedHashMap<Long, Media>()
+        val favs = HashSet<String>()
+        val bin = HashSet<String>()
+        for (i in 0 until a.length()) {
+            val j = a.getJSONObject(i)
+            val id = j.getLong("id")
+            val video = j.getBoolean("video")
+            val m = Media(
+                uri = Uri.parse("content://${context.packageName}.remote/${if (video) "video" else "image"}/$id"),
+                isVideo = video, folder = j.getString("folder"), date = j.getLong("date"),
+                size = j.getLong("size"), name = j.getString("name"), relPath = j.getString("relPath"),
+                mime = j.getString("mime"), durationMs = j.getLong("duration"),
+                width = j.getInt("width"), height = j.getInt("height")
+            )
+            map[id] = m
+            if (j.getBoolean("fav")) favs += m.key
+            if (j.getBoolean("trashed")) bin += m.key
+        }
+        items = map
+        val prefs = context.getSharedPreferences("marks_remote", Context.MODE_PRIVATE)
+        // tanda Erase di HP dipertahankan; isi .trash laptop selalu ikut tampil di tab Erase
+        val marked = prefs.getStringSet("erase", emptySet())!!.filterTo(HashSet()) { it !in trashed }
+        marked.retainAll(map.values.mapTo(HashSet()) { it.key })
+        marked.addAll(bin)
+        trashed = bin
+        prefs.edit().putStringSet("fav", favs).putStringSet("erase", marked).apply()
+        return map.values.toList()
+    }
+
+    fun thumb(id: Long, size: Int): ByteArray = get("/thumb/$id?s=$size")
+
+    /** Sebagian isi file mulai [offset]. */
+    fun range(id: Long, offset: Long, length: Int): ByteArray {
+        val c = open("/file/$id")
+        c.setRequestProperty("Range", "bytes=$offset-${offset + length - 1}")
+        check(c, 206)
+        return c.inputStream.use { it.readBytes() }
+    }
+
+    private fun post(path: String, body: JSONObject): JSONObject {
+        val c = open(path)
+        c.requestMethod = "POST"
+        c.doOutput = true
+        c.outputStream.use { it.write(body.toString().toByteArray()) }
+        check(c, 200)
+        return JSONObject(c.inputStream.use { String(it.readBytes()) })
+    }
+
+    private fun ids(list: Collection<String>) = JSONArray().also { a ->
+        list.forEach { a.put(Uri.parse(it).lastPathSegment!!.toLong()) }
+    }
+
+    fun setFav(keys: Collection<String>, on: Boolean) {
+        if (keys.isNotEmpty()) post("/fav", JSONObject().put("ids", ids(keys)).put("on", on))
+    }
+
+    private fun act(path: String, keys: Collection<String>, extra: JSONObject.() -> Unit = {}): Int =
+        post(path, JSONObject().put("ids", ids(keys)).apply(extra)).getJSONArray("done").length()
+
+    /** Semua mengembalikan jumlah file yang berhasil. */
+    fun trash(keys: Collection<String>) = act("/trash", keys)
+    fun restore(keys: Collection<String>) = act("/restore", keys)
+    fun delete(keys: Collection<String>) = act("/delete", keys)
+    fun paste(keys: Collection<String>, folder: String, cut: Boolean) =
+        act("/paste", keys) { put("folder", folder).put("cut", cut) }
+
+    /** Kirim satu file HP ke folder di laptop. */
+    fun upload(context: Context, uri: Uri, folder: String) {
+        var name = ""
+        var size = -1L
+        var date = 0L
+        context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                fun col(n: String) = c.getColumnIndex(n)
+                col("_display_name").takeIf { it >= 0 }?.let { name = c.getString(it) ?: "" }
+                col("_size").takeIf { it >= 0 }?.let { size = c.getLong(it) }
+                col("datetaken").takeIf { it >= 0 }?.let { date = c.getLong(it) }
+                if (date == 0L) col("date_modified").takeIf { it >= 0 }?.let { date = c.getLong(it) * 1000 }
+            }
+        }
+        if (name.isEmpty() || size < 0) throw IOException("info file tidak terbaca")
+        val c = open("/upload?name=${Uri.encode(name)}&folder=${Uri.encode(folder)}&date=$date")
+        c.requestMethod = "POST"
+        c.doOutput = true
+        c.setFixedLengthStreamingMode(size)
+        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("file tidak bisa dibaca")
+        input.use { i -> c.outputStream.use { i.copyTo(it) } }
+        check(c, 200)
+        c.disconnect()
+    }
+}

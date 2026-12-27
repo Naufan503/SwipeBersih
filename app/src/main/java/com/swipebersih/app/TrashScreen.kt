@@ -143,16 +143,21 @@ fun EraseTab(
         )
     }
 
-    confirm?.let { target ->
+    confirm?.let { all ->
+        // Mode Viewer: selama masih ada yang belum di .trash, hanya itu yang diproses
+        val live = all.filter { it.key !in Remote.trashed }
+        val target = if (Remote.active && live.isNotEmpty()) live else all
+        val toBin = Remote.active && live.isNotEmpty()
         AlertDialog(
             onDismissRequest = { confirm = null },
-            title = { Text("Hapus permanen?") },
+            title = { Text(if (toBin) "Pindahkan ke trash?" else "Hapus permanen?") },
             text = {
-                Text("${target.size} file (${sizeText(target.sumOf { it.size })}) akan dihapus dan tidak bisa dikembalikan.")
+                Text("${target.size} file (${sizeText(target.sumOf { it.size })}) " +
+                    if (toBin) "akan dipindah ke folder .trash di laptop." else "akan dihapus dan tidak bisa dikembalikan.")
             },
             confirmButton = {
                 TextButton(onClick = { confirm = null; onDelete(target); selection.exit() }) {
-                    Text("Ya, hapus", color = EraseColor)
+                    Text(if (toBin) "Pindahkan" else "Ya, hapus", color = EraseColor)
                 }
             },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Batal") } }

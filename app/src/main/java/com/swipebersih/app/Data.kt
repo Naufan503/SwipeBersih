@@ -131,7 +131,7 @@ private fun queryMedia(
 
 /** Muat SEMUA media (berat untuk puluhan ribu file; jalankan di latar belakang). */
 fun loadMedia(context: Context): List<Media> =
-    queryMedia(context, imagesUri, false) + queryMedia(context, videosUri, true)
+    if (Remote.active) Remote.fetch(context) else queryMedia(context, imagesUri, false) + queryMedia(context, videosUri, true)
 
 /**
  * Muat cepat untuk tampilan pertama (cold start) saat belum ada snapshot di disk: [count] media teratas
@@ -235,7 +235,7 @@ fun sizeText(bytes: Long): String = when {
 
 /** Hanya mencatat lokasi (URI) file. File tidak disentuh sampai hapus permanen. */
 class Store(context: Context) {
-    private val prefs = context.getSharedPreferences("marks", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("marks" + Remote.suffix, Context.MODE_PRIVATE)
 
     fun erased(): Set<String> = prefs.getStringSet("erase", emptySet())!!.toSet()
     fun kept(): Set<String> = prefs.getStringSet("keep", emptySet())!!.toSet()
