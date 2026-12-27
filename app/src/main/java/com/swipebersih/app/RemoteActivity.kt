@@ -17,6 +17,7 @@ import coil.Coil
 import coil.ImageLoader
 import coil.decode.VideoFrameDecoder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -46,7 +47,7 @@ class RemoteActivity : ComponentActivity() {
                                 prefs.edit().putString("address", address).putString("pin", pin).apply()
                                 connected = true
                             } catch (e: Exception) {
-                                error = "Gagal terhubung: ${e.message}"
+                                error = Remote.explain(e)
                             }
                             busy = false
                         }
@@ -56,6 +57,23 @@ class RemoteActivity : ComponentActivity() {
 
                     if (connected) {
                         App(header = {
+                            var info by remember { mutableStateOf<String?>(null) }
+                            LaunchedEffect(Unit) {
+                                while (true) {
+                                    info = withContext(Dispatchers.IO) {
+                                        try {
+                                            val (done, total) = Remote.status()
+                                            if (done < total) "Laptop menyiapkan thumbnail $done/$total" else Remote.problem
+                                        } catch (e: Exception) {
+                                            Remote.explain(e)
+                                        }
+                                    }
+                                    delay(2000)
+                                }
+                            }
+                            info?.let {
+                                Text(it, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+                            }
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically

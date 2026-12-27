@@ -153,7 +153,8 @@ object ThumbCache {
     }
 
     private fun systemThumb(context: Context, m: Media, w: Int, h: Int): Bitmap? = try {
-        var bmp = context.contentResolver.loadThumbnail(m.uri, Size(w, h), null)
+        var bmp = if (Remote.active) Remote.bitmap(context, m, max(w, h))!!
+        else context.contentResolver.loadThumbnail(m.uri, Size(w, h), null)
         val over = max(bmp.width.toFloat() / w, bmp.height.toFloat() / h)
         if (over > 1.25f) {
             bmp = Bitmap.createScaledBitmap(

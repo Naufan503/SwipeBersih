@@ -19,6 +19,20 @@ except ImportError:
     pass
 
 
+def explain(e):
+    """Pesan pendek dan solusinya untuk error SD card."""
+    code = getattr(e, "winerror", None)
+    if code == 19:
+        return "SD card terkunci (write protected). Geser saklar LOCK di adaptor, lalu pasang lagi."
+    if code == 5 or isinstance(e, PermissionError):
+        return "Akses ke SD card ditolak. Tutup program lain yang memakai file itu, atau cek izin folder."
+    if code in (2, 3, 15, 21) or isinstance(e, FileNotFoundError):
+        return "SD card tidak terbaca. Cabut lalu pasang lagi, dan cek huruf drive di File Explorer."
+    if code in (23, 1117, 1392) or e.errno == 5:
+        return "SD card gagal dibaca (kartu atau reader bermasalah). Coba reader lain dan segera salin datanya."
+    return f"SD card bermasalah: {e.strerror or e}"
+
+
 class Library:
     def __init__(self, root):
         self.root = Path(root).resolve()
@@ -29,6 +43,7 @@ class Library:
         self.meta = {}
         self.lock = threading.Lock()
         self.worker = None
+        self.progress = (0, 0)
         self.favs = set(self._load("fav.json", []))
         self.pin = self._load("pin.json", None)
         if not self.pin:
@@ -93,6 +108,7 @@ class Library:
         return path
 
     def scan(self):
+        os.listdir(self.root)  # os.walk diam saja kalau SD card dicabut
         with self.lock:
             items, out = {}, []
             def both():
@@ -145,9 +161,12 @@ class Library:
             except Exception:
                 pass
 
+        self.progress = (0, len(ids))
+
         def run():
             with ThreadPoolExecutor(2) as pool:
                 for n, _ in enumerate(pool.map(one, ids), 1):
+                    self.progress = (n, len(ids))
                     if n % 100 == 0 or n == len(ids):
                         print(f"Thumbnail siap: {n}/{len(ids)}")
 
@@ -179,7 +198,13 @@ class Library:
                 im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))))
                 tmp = target.with_suffix(f".{threading.get_ident()}.tmp")
                 im.convert("RGB").save(tmp, "JPEG", quality=82)
-                os.replace(tmp, target)
+                try:
+                    os.replace(tmp, target)
+                except PermissionError:
+                    # Windows: thread lain sudah membuat file yang sama dan sedang dibaca
+                    tmp.unlink(missing_ok=True)
+                    if not target.exists():
+                        raise
         return target
 
     def set_fav(self, ids, on):
@@ -312,7 +337,11 @@ def make_handler(lib):
             url = urlparse(self.path)
             parts = url.path.strip("/").split("/")
             try:
-                if parts == ["list"]:
+                if parts == ["status"]:
+                    os.listdir(lib.root)
+                    done, total = lib.progress
+                    self.reply(200, json.dumps({"done": done, "total": total}).encode())
+                elif parts == ["list"]:
                     body = {"name": lib.root.name or str(lib.root), "items": lib.scan()}
                     self.reply(200, json.dumps(body).encode())
                 elif parts[0] == "thumb":
@@ -326,10 +355,15 @@ def make_handler(lib):
                     self.send_file(lib.path(int(parts[1])))
                 else:
                     self.reply(404)
-            except (KeyError, ValueError, IndexError, FileNotFoundError):
-                self.reply(404)
             except (BrokenPipeError, ConnectionError):
                 self.close_connection = True
+            except (KeyError, ValueError, IndexError):
+                self.reply(404)
+            except OSError as e:
+                if isinstance(e, FileNotFoundError) and lib.root.is_dir():
+                    return self.reply(404)
+                print(explain(e))
+                self.reply(503, json.dumps({"error": explain(e)}).encode())
             except Exception as e:
                 print("Error:", self.path, e)
                 self.reply(500)
@@ -418,7 +452,10 @@ def make_handler(lib):
 def main():
     if len(sys.argv) < 2 or not os.path.isdir(sys.argv[1]):
         sys.exit("Pakai: python pilah_server.py <folder SD card>   contoh: python pilah_server.py E:\\")
-    lib = Library(sys.argv[1])
+    try:
+        lib = Library(sys.argv[1])
+    except OSError as e:
+        sys.exit(explain(e))
     port = int(sys.argv[2]) if len(sys.argv) > 2 else 8765
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(lib))
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

@@ -168,7 +168,7 @@ fun App(header: @Composable () -> Unit = {}) {
     fun reload() {
         scope.launch {
             val list = withContext(Dispatchers.IO) { runCatching { loadMedia(context) }.getOrNull() }
-            if (list == null) { toast("Laptop tidak terjangkau"); return@launch }
+            if (list == null) { toast(if (remote) "Gagal memuat dari laptop. Cek server dan SD card." else "Gagal memuat media"); return@launch }
             all = list
             if (remote) { favs = store.favs(); erased = store.erased() }
             fullLoaded = true

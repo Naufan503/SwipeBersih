@@ -1,9 +1,12 @@
 package com.swipebersih.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -28,6 +31,41 @@ object Remote {
     @Volatile var trashed: Set<String> = emptySet()
         private set
 
+    /** Kegagalan thumbnail terakhir, ditampilkan di bar atas. */
+    @Volatile var problem: String? = null
+
+    /** Pesan pendek untuk pengguna. */
+    fun explain(e: Throwable): String = when (e) {
+        is java.net.SocketException, is java.net.SocketTimeoutException, is java.net.UnknownHostException ->
+            "Laptop tidak terjangkau. Cek server masih jalan dan HP satu jaringan."
+        else -> e.message ?: "Terjadi kesalahan"
+    }
+
+    fun bitmap(context: Context, m: Media, px: Int): Bitmap? = try {
+        val id = Uri.parse(m.key).lastPathSegment!!.toLong()
+        val size = if (px <= 384) 384 else 768
+        val dir = File(context.cacheDir, "remote_thumbs2").apply { mkdirs() }
+        val file = File(dir, "${id}_${m.size}_${m.date}_$size.jpg")
+        if (!file.exists()) {
+            val tmp = File.createTempFile("t", null, dir)
+            tmp.writeBytes(thumb(id, size))
+            tmp.renameTo(file)
+        }
+        val bmp = BitmapFactory.decodeFile(file.path)
+        if (bmp == null) { file.delete(); throw IOException("Thumbnail rusak") }
+        problem = null
+        bmp
+    } catch (e: Exception) {
+        problem = explain(e)
+        null
+    }
+
+    /** Kemajuan thumbnail di laptop: selesai to total. */
+    fun status(): Pair<Int, Int> {
+        val o = JSONObject(String(get("/status")))
+        return o.getInt("done") to o.getInt("total")
+    }
+
     /** Akhiran nama penyimpanan supaya tanda dan cache tidak bercampur dengan galeri HP. */
     val suffix: String get() = if (active) "_remote" else ""
 
@@ -41,8 +79,9 @@ object Remote {
     private fun check(c: HttpURLConnection, vararg ok: Int) {
         val code = c.responseCode
         if (code in ok) return
+        val detail = runCatching { JSONObject(c.errorStream.use { String(it.readBytes()) }).getString("error") }.getOrNull()
         c.disconnect()
-        throw IOException(
+        throw IOException(detail ?:
             when (code) {
                 401 -> "PIN salah"
                 429 -> "Terlalu banyak PIN salah, tunggu 1 menit"

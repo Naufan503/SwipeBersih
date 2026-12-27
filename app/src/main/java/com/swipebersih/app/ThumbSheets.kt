@@ -249,7 +249,8 @@ class SheetSet internal constructor(
                 synchronized(lock) {
                     for (i in batch.indices) {
                         val b = smalls[i]
-                        if (b == null) index[batch[i].tid] = -1 else place(batch[i].tid, b)
+                        // Mode Viewer: kegagalan (jaringan, SD card) tidak dicatat permanen, dicoba lagi nanti
+                        if (b != null) place(batch[i].tid, b) else if (!Remote.active) index[batch[i].tid] = -1
                     }
                 }
                 progressDone += batch.size
@@ -265,7 +266,7 @@ class SheetSet internal constructor(
 
     private fun ensureLoaded(context: Context) {
         if (loaded) return
-        val d = File(context.filesDir, dirName + Remote.suffix).also { it.mkdirs() }
+        val d = File(context.filesDir, dirName + if (Remote.active) "_remote2" else "").also { it.mkdirs() }
         dir = d
         val f = File(d, "index.bin")
         if (f.exists()) {
@@ -295,7 +296,8 @@ class SheetSet internal constructor(
     }
 
     private fun loadSmall(context: Context, m: Media): Bitmap? = try {
-        val t = context.contentResolver.loadThumbnail(m.uri, Size(CELL, CELL), null)
+        val t = if (Remote.active) Remote.bitmap(context, m, CELL)!!
+        else context.contentResolver.loadThumbnail(m.uri, Size(CELL, CELL), null)
         var b = if (t.config == Bitmap.Config.HARDWARE) t.copy(Bitmap.Config.ARGB_8888, false) else t
         // kecilkan bertahap supaya hasilnya halus (bukan satu lompatan 8x)
         while (b != null && minOf(b.width, b.height) >= CELL * 2) {
