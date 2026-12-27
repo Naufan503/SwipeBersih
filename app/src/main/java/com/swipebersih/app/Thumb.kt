@@ -227,7 +227,8 @@ object ThumbCache {
         val bmp: Bitmap? = try {
             // Video memakai thumbnail sistem (frame yang sama dengan tahap 1), bukan frame di 1/3 durasi:
             // frame berbeda membuat gambar video "berubah" sekitar satu detik setelah tampil.
-            if (m.isVideo) null else decodeImage(context, m, w, h)
+            // Mode Viewer: jangan unduh file asli untuk grid, cukup thumbnail dari laptop
+            if (m.isVideo || Remote.active) null else decodeImage(context, m, w, h)
         } catch (e: Exception) {
             null
         } catch (e: OutOfMemoryError) {

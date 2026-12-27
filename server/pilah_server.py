@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Server Pilah Viewer. Pakai: python pilah_server.py E:\\   (butuh: pip install pillow)"""
 import hashlib, io, json, mimetypes, os, secrets, shutil, socket, subprocess, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,6 +28,7 @@ class Library:
         self.items = {}
         self.meta = {}
         self.lock = threading.Lock()
+        self.worker = None
         self.favs = set(self._load("fav.json", []))
         self.pin = self._load("pin.json", None)
         if not self.pin:
@@ -129,14 +131,35 @@ class Library:
                         "fav": rel in self.favs, "trashed": trashed,
                     })
             self.items = items
-            return out
+        self.prepare([o["id"] for o in sorted(out, key=lambda o: -o["date"])])
+        return out
+
+    def prepare(self, ids):
+        """Buat thumbnail di latar belakang, terbaru dulu, supaya grid HP tidak menunggu."""
+        if self.worker and self.worker.is_alive():
+            return
+
+        def one(ident):
+            try:
+                self.thumb(ident, 384)
+            except Exception:
+                pass
+
+        def run():
+            with ThreadPoolExecutor(2) as pool:
+                for n, _ in enumerate(pool.map(one, ids), 1):
+                    if n % 100 == 0 or n == len(ids):
+                        print(f"Thumbnail siap: {n}/{len(ids)}")
+
+        self.worker = threading.Thread(target=run, daemon=True)
+        self.worker.start()
 
     def path(self, ident):
         return self.root / self.items[ident][0]
 
     def thumb(self, ident, size):
         rel, length, mtime = self.items[ident]
-        size = 160 if size <= 160 else 384 if size <= 384 else 768
+        size = 384 if size <= 384 else 768
         key = hashlib.sha1(f"{rel}|{length}|{mtime}|{size}".encode("utf-8", "surrogatepass")).hexdigest()
         target = self.thumbs / f"{key}.jpg"
         if not target.exists():
