@@ -200,10 +200,21 @@ fun FullResImage(
         if (preview != null && !(sharpReady && sharpAlpha >= 1f)) {
             Image(preview, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
-        if (go) {
-            val request = remember(uri, w, h) {
+        // Mode Viewer: tampilkan preview seukuran layar; file asli baru diambil saat di-zoom
+        val remote = Remote.active && uri.authority == "${context.packageName}.remote"
+        var source by remember(uri) { mutableStateOf<Any?>(if (remote) null else uri) }
+        if (remote) LaunchedEffect(uri) {
+            source = withContext(Dispatchers.IO) { Remote.preview(context, uri) } ?: uri
+        }
+        val zoomed by remember(uri, zoom) { derivedStateOf { zoom != null && zoom.scale() > ZOOM_MIN } }
+        // sekali di-zoom, pembaca file asli dipertahankan supaya tidak mengunduh ulang
+        var everZoomed by remember(uri) { mutableStateOf(false) }
+        if (zoomed) everZoomed = true
+        val data = source
+        if (go && data != null) {
+            val request = remember(data, w, h) {
                 // seluruh pipeline Coil (cek cache, fetch, decode) di Dispatchers.IO, bukan di main thread
-                ImageRequest.Builder(context).data(uri).size(max(w, 1), max(h, 1)).scale(Scale.FIT)
+                ImageRequest.Builder(context).data(data).size(max(w, 1), max(h, 1)).scale(Scale.FIT)
                     .dispatcher(Dispatchers.IO).build()
             }
             AsyncImage(
@@ -211,7 +222,7 @@ fun FullResImage(
                 contentScale = ContentScale.Fit,
                 onSuccess = { sharpReady = true; onReady?.invoke() }
             )
-            if (zoom != null && w > 0 && h > 0) TileLayer(uri, w, h, zoom)
+            if (zoom != null && w > 0 && h > 0 && (!remote || everZoomed)) TileLayer(uri, w, h, zoom)
         }
     }
 }

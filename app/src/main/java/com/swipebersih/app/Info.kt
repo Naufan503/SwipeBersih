@@ -13,7 +13,11 @@ private fun duration(ms: Long) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
 
 /** Dibaca hanya untuk media yang sedang tampil. Gagal baca = kosong, tidak membuat app crash. */
 fun loadInfo(context: Context, m: Media): Info = try {
-    if (m.isVideo) videoInfo(context, m) else photoInfo(context, m)
+    when {
+        m.isVideo -> videoInfo(context, m)
+        Remote.active -> Info("", if (m.width > 0 && m.height > 0) "${m.width}x${m.height}" else "")
+        else -> photoInfo(context, m)
+    }
 } catch (e: Exception) {
     Info("", "")
 }

@@ -66,6 +66,53 @@ object Remote {
         return o.getInt("done") to o.getInt("total")
     }
 
+    private val previewLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private const val PREVIEW_CACHE = 300L * 1024 * 1024
+
+    /**
+     * Foto seukuran layar HP (bukan file asli), disimpan di cache paling banyak 300 MB.
+     * Null = bukan foto laptop atau server tidak bisa membuatnya (GIF, format asing): pakai file asli.
+     */
+    fun preview(context: Context, uri: Uri): File? {
+        if (!active || uri.authority != "${context.packageName}.remote") return null
+        val id = uri.lastPathSegment?.toLongOrNull() ?: return null
+        val m = items[id] ?: return null
+        if (m.isVideo || m.mime == "image/gif") return null
+        val screen = context.resources.displayMetrics
+        val w = minOf(screen.widthPixels, screen.heightPixels)
+        val h = maxOf(screen.widthPixels, screen.heightPixels)
+        val dir = File(context.cacheDir, "remote_preview").apply { mkdirs() }
+        val file = File(dir, "${id}_${m.size}_${m.date}_${w}x$h.jpg")
+        return synchronized(previewLocks.getOrPut(file.name) { Any() }) {
+            try {
+                if (!file.exists()) {
+                    val bytes = get("/preview/$id?w=$w&h=$h")
+                    val tmp = File.createTempFile("prev", null, dir)
+                    tmp.writeBytes(bytes)
+                    tmp.renameTo(file)
+                    trim(dir)
+                }
+                file.setLastModified(System.currentTimeMillis())
+                file
+            } catch (e: Exception) {
+                problem = explain(e)
+                null
+            }
+        }
+    }
+
+    /** Buang preview yang paling lama tidak dilihat kalau melewati batas. */
+    @Synchronized
+    private fun trim(dir: File) {
+        val files = dir.listFiles()?.filter { it.name.endsWith(".jpg") } ?: return
+        var total = files.sumOf { it.length() }
+        for (f in files.sortedBy { it.lastModified() }) {
+            if (total <= PREVIEW_CACHE) break
+            total -= f.length()
+            f.delete()
+        }
+    }
+
     /** Akhiran nama penyimpanan supaya tanda dan cache tidak bercampur dengan galeri HP. */
     val suffix: String get() = if (active) "_remote" else ""
 

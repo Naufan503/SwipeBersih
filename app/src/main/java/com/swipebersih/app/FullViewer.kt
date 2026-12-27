@@ -1,5 +1,7 @@
 package com.swipebersih.app
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -337,6 +339,7 @@ private fun FullViewerBody(
     LaunchedEffect(burstItems, entered) {
         if (!entered) return@LaunchedEffect
         val items = burstItems ?: return@LaunchedEffect
+        if (Remote.active) return@LaunchedEffect // preview disiapkan oleh pengambilan sekitar di bawah
         val dm = context.resources.displayMetrics
         for (m in items) {
             context.imageLoader.enqueue(
@@ -354,6 +357,18 @@ private fun FullViewerBody(
         snapshotFlow {
             pagesNow.getOrNull(pagerState.currentPage)?.selected(picks)?.key
         }.distinctUntilChanged().collect { k -> if (k != null) onPageNow(k) }
+    }
+
+    // Mode Viewer: ambil preview foto sekitar lebih dulu, satu per satu (yang dilihat, 5 ke depan, 2 ke belakang)
+    if (Remote.active) LaunchedEffect(pagerState, pagerState.settledPage) {
+        val c = pagerState.settledPage
+        for (d in intArrayOf(0, 1, 2, -1, 3, 4, -2, 5)) {
+            val items = pagesNow.getOrNull(c + d)?.members ?: continue
+            for (m in items.take(8)) {
+                currentCoroutineContext().ensureActive()
+                withContext(Dispatchers.IO) { Remote.preview(context, m.uri) }
+            }
+        }
     }
 
     // Siapkan thumbnail kecil di sekitar halaman yang sedang dilihat, supaya grid yang muncul saat viewer

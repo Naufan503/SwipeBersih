@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Server Pilah Viewer. Pakai: python pilah_server.py E:\\   (butuh: pip install pillow)"""
-import hashlib, io, json, mimetypes, os, secrets, shutil, socket, subprocess, sys, threading, time
+import hashlib, io, json, mimetypes, os, secrets, shutil, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -207,6 +207,31 @@ class Library:
                         raise
         return target
 
+    def preview(self, ident, width, height):
+        """JPEG seukuran layar HP, disimpan di folder temp laptop (bukan di SD card)."""
+        rel, length, mtime = self.items[ident]
+        width, height = min(max(width, 320), 4096), min(max(height, 320), 4096)
+        key = hashlib.sha1(f"{self.root}|{rel}|{length}|{mtime}|{width}x{height}".encode("utf-8", "surrogatepass")).hexdigest()
+        folder = Path(tempfile.gettempdir()) / "pilah_preview"
+        folder.mkdir(exist_ok=True)
+        target = folder / f"{key}.jpg"
+        if not target.exists():
+            with Image.open(self.root / rel) as im:
+                side = max(width, height)
+                im.draft("RGB", (side, side))
+                icc = im.info.get("icc_profile")
+                im = ImageOps.exif_transpose(im)
+                im.thumbnail((width, height), Image.LANCZOS)
+                tmp = target.with_suffix(f".{threading.get_ident()}.tmp")
+                im.convert("RGB").save(tmp, "JPEG", quality=88, icc_profile=icc)
+            try:
+                os.replace(tmp, target)
+            except PermissionError:
+                tmp.unlink(missing_ok=True)
+                if not target.exists():
+                    raise
+        return target
+
     def set_fav(self, ids, on):
         with self.lock:
             for i in ids:
@@ -351,6 +376,10 @@ def make_handler(lib):
                         self.reply(404)
                     else:
                         self.reply(200, target.read_bytes(), "image/jpeg")
+                elif parts[0] == "preview":
+                    q = parse_qs(url.query)
+                    target = lib.preview(int(parts[1]), int(q["w"][0]), int(q["h"][0]))
+                    self.reply(200, target.read_bytes(), "image/jpeg")
                 elif parts[0] == "file":
                     self.send_file(lib.path(int(parts[1])))
                 else:
