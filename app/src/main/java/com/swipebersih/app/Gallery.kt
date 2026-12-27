@@ -1457,9 +1457,10 @@ fun AlbumList(
             }
         }
         if (clipboard != null) ClipBanner(clipboard, onCancelClip)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyVerticalGrid(
             GridCells.Fixed(cols),
-            Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
+            Modifier.fillMaxSize().pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     do {
@@ -1498,6 +1499,70 @@ fun AlbumList(
                 }
             }
         }
+        AlbumSlider(sorted.map { it.name }, gridState, onOpen)
+        }
+    }
+}
+
+/** Slider nama album di tepi kanan: geser naik / turun untuk memilih, geser ke kiri ke namanya lalu lepas = buka. */
+@Composable
+private fun BoxScope.AlbumSlider(names: List<String>, gridState: LazyGridState, onOpen: (String) -> Unit) {
+    if (names.size < 2) return
+    val scope = rememberCoroutineScope()
+    val list by rememberUpdatedState(names)
+    val open by rememberUpdatedState(onOpen)
+    var index by remember { mutableIntStateOf(0) }
+    var y by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    var armed by remember { mutableStateOf(false) }
+    Box(
+        Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(32.dp).pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                down.consume()
+                fun pick(py: Float) {
+                    y = py.coerceIn(0f, size.height.toFloat())
+                    val i = (y / size.height * list.size).toInt().coerceIn(0, list.size - 1)
+                    if (i != index || !dragging) {
+                        index = i
+                        scope.launch { gridState.scrollToItem(i) }
+                    }
+                }
+                armed = false
+                pick(down.position.y)
+                dragging = true
+                var released = false
+                try {
+                    while (true) {
+                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        c.consume()
+                        if (!c.pressed) { released = true; break }
+                        // jari sudah ke arah nama: pilihan dikunci
+                        armed = down.position.x - c.position.x > 48.dp.toPx()
+                        if (!armed) pick(c.position.y)
+                    }
+                    if (released && armed) list.getOrNull(index)?.let { open(it) }
+                } finally {
+                    dragging = false
+                    armed = false
+                }
+            }
+        }
+    ) {
+        Box(
+            Modifier.align(Alignment.Center).width(4.dp).fillMaxHeight(0.95f)
+                .background(Color.White.copy(alpha = 0.25f), CircleShape)
+        )
+    }
+    if (dragging) {
+        val top = with(LocalDensity.current) { (y - 24.dp.toPx()).coerceAtLeast(0f).toDp() }
+        Text(
+            (names.getOrNull(index) ?: "") + if (armed) "  •  lepas untuk buka" else "",
+            Modifier.align(Alignment.TopEnd).offset(y = top).padding(end = 56.dp)
+                .background(if (armed) SelectBlue else Color(0xEE303030), CircleShape)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            color = Color.White, maxLines = 1, style = MaterialTheme.typography.titleMedium
+        )
     }
 }
 

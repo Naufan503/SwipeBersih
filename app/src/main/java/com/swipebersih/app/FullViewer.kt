@@ -512,6 +512,7 @@ private fun FullViewerBody(
     // restoreMode: tombol utama = restore, Undo = tandai erase lagi
     fun erase() {
         val m = current ?: return
+        if (!restoreMode && m.key in favs) return
         undoStack.add(m.key)
         if (restoreMode) onRestore(m.key) else onErase(m)
         touch++
@@ -531,6 +532,22 @@ private fun FullViewerBody(
         } else {
             player.playWhenReady = !player.playWhenReady
         }
+    }
+
+    // Zoom dan posisi foto yang sedang tampil, diteruskan ke foto berikutnya / sebelumnya
+    var linked by remember { mutableStateOf(1f to Offset.Zero) }
+
+    /** Tap tepi layar: pindah langsung tanpa animasi; di dalam burst maju satu foto dulu. */
+    fun step(dir: Int) {
+        val vp = pages.getOrNull(pagerState.currentPage) ?: return
+        if (vp.isBurst) {
+            val j = vp.members.indexOfFirst { it.key == vp.selected(picks).key } + dir
+            if (j in vp.members.indices) { picks[vp.key] = vp.members[j].key; return }
+        }
+        val i = pagerState.currentPage + dir
+        val next = pages.getOrNull(i) ?: return
+        if (next.isBurst) picks[next.key] = (if (dir > 0) next.members.first() else next.members.last()).key
+        scope.launch { pagerState.scrollToPage(i) }
     }
 
     fun videoIndex(dir: Int): Int {
@@ -568,6 +585,8 @@ private fun FullViewerBody(
                 pageSpacing = 8.dp,
                 // video hanya bisa digeser saat UI tampil (potret dan landscape sama)
                 userScrollEnabled = !zoomed && (uiVisible || !isVideo),
+                // saat zoom, halaman sebelah disiapkan supaya pindah lewat tap langsung tampil di posisi yang sama
+                beyondViewportPageCount = if (zoomed) 1 else 0,
                 key = { pages.getOrNull(it)?.key ?: it }
             ) { page ->
                 val vp = pages.getOrNull(page)
@@ -586,6 +605,9 @@ private fun FullViewerBody(
                         savedRot = rotations[m.key] ?: store.rotation(m.key),
                         onRotated = { deg -> rotations[m.key] = deg; store.setRotation(m.key, deg) },
                         onTap = { uiVisible = !uiVisible; touch++ },
+                        onSide = { dir -> step(dir) },
+                        linked = linked,
+                        onView = { s, o -> linked = s to o },
                         onZoomed = { zoomed = it }
                     )
                 }
@@ -686,7 +708,7 @@ private fun FullViewerBody(
                             if (restoreMode) Icons.Default.Replay else Icons.Default.Delete,
                             if (restoreMode) "Restore" else "Erase",
                             tint = if (restoreMode) RestoreColor else EraseColor,
-                            enabled = current != null, compact = true
+                            enabled = current != null && (restoreMode || current?.key !in favs), compact = true
                         ) { erase() }
                         ActionIcon(Icons.Default.Undo, "Undo", enabled = undoStack.isNotEmpty(), compact = true) { undo() }
                         if (!restoreMode) {
@@ -852,7 +874,7 @@ private fun MediaActions(
             if (restoreMode) Icons.Default.Replay else Icons.Default.Delete,
             if (restoreMode) "Restore" else "Erase",
             tint = if (restoreMode) RestoreColor else EraseColor,
-            enabled = enabled, compact = vertical, onClick = onErase
+            enabled = enabled && (restoreMode || !isFav), compact = vertical, onClick = onErase
         )
     }
     if (vertical) Column(horizontalAlignment = Alignment.CenterHorizontally) { items() }
@@ -886,12 +908,15 @@ private fun MediaPage(
     savedRot: Int,
     onRotated: (Int) -> Unit,
     onTap: () -> Unit,
+    onSide: (Int) -> Unit,
+    linked: Pair<Float, Offset>,
+    onView: (Float, Offset) -> Unit,
     onZoomed: (Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     // zoom dan posisi milik halaman: tetap saat foto burst diganti lewat strip, dan hanya berlaku untuk halaman ini
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    var scale by remember { mutableFloatStateOf(if (m.isVideo) 1f else linked.first) }
+    var offset by remember { mutableStateOf(if (m.isVideo) Offset.Zero else linked.second) }
     var rotDeg by remember(m.key) { mutableFloatStateOf(savedRot.toFloat()) }
     // Pergantian foto burst tanpa kedip: foto yang tampil sekarang ([shownKey]) tetap terlihat sampai foto tujuan
     // selesai dimuat ([ready]); hanya foto di sekitar yang dirender, dan wilayah resolusi penuh hanya untuk yang dekat.
@@ -943,8 +968,16 @@ private fun MediaPage(
     LaunchedEffect(alignCenter) { if (alignCenter && m.isVideo) offset = Offset.Zero }
 
     LaunchedEffect(isZoomed, active) { if (active) zoomCb(isZoomed) }
-    LaunchedEffect(active) {
-        if (!active) { scale = 1f; offset = Offset.Zero }
+    val viewCb by rememberUpdatedState(onView)
+    val sideCb by rememberUpdatedState(onSide)
+    LaunchedEffect(active, scale, offset) {
+        if (active) viewCb(if (m.isVideo) 1f else scale, if (m.isVideo) Offset.Zero else offset)
+    }
+    LaunchedEffect(active, linked) {
+        if (!active) {
+            scale = if (m.isVideo) 1f else linked.first
+            offset = if (m.isVideo) Offset.Zero else linked.second
+        }
     }
 
     val tapModifier = if (m.isVideo) {
@@ -989,21 +1022,46 @@ private fun MediaPage(
             }
         }
     } else {
+        // Foto: seperempat kiri / kanan langsung pindah foto; bagian tengah: tap = UI, double tap = zoom
         Modifier.pointerInput(Unit) {
-            detectTapGestures(
-                onTap = { tapCb() },
-                onDoubleTap = { p ->
-                    if (scale > 1.01f) {
-                        scale = 1f
-                        offset = Offset.Zero
-                    } else {
-                        val newScale = 2.5f
-                        val focus = p - Offset(size.width / 2f, size.height / 2f)
-                        offset = focus - (focus - offset) * (newScale / scale)
-                        scale = newScale
+            var lastTap = 0L
+            var pending: Job? = null
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = true)
+                var tap = true
+                var upAt = down.position
+                val ok = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    while (true) {
+                        val e = awaitPointerEvent()
+                        if (e.changes.size > 1 || e.changes.any { it.isConsumed }) { tap = false; break }
+                        val c = e.changes[0]
+                        upAt = c.position
+                        if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) { tap = false; break }
+                        if (c.changedToUp()) break
+                    }
+                    true
+                }
+                if (ok == null || !tap) return@awaitEachGesture
+                val side = if (upAt.x < size.width / 4f) -1 else if (upAt.x > size.width * 3f / 4f) 1 else 0
+                val now = System.currentTimeMillis()
+                if (side != 0) {
+                    pending?.cancel()
+                    pending = null
+                    lastTap = 0L
+                    sideCb(side)
+                } else if (pending != null && now - lastTap < 300L) {
+                    pending?.cancel()
+                    pending = null
+                    doZoomCb(upAt, Offset(size.width / 2f, size.height / 2f))
+                } else {
+                    lastTap = now
+                    pending = scope.launch {
+                        delay(300)
+                        pending = null
+                        tapCb()
                     }
                 }
-            )
+            }
         }
     }
 
@@ -1014,6 +1072,7 @@ private fun MediaPage(
                 var multi = false
                 var unlocked = false
                 var rotAcc = 0f
+                var dragged = Offset.Zero
                 do {
                     val event = awaitPointerEvent()
                     val pressed = event.changes.count { it.pressed }
@@ -1038,7 +1097,9 @@ private fun MediaPage(
                         event.changes.forEach { if (it.positionChanged()) it.consume() }
                     } else if (pressed == 1 && scale > 1.01f && !(!allowRotate && alignCb)) {
                         val pan = event.calculatePan()
-                        if (pan != Offset.Zero) {
+                        dragged += pan
+                        // goyangan kecil saat tap (pindah foto ketika zoom) tidak dianggap geser
+                        if (pan != Offset.Zero && dragged.getDistance() > viewConfiguration.touchSlop) {
                             offset += pan
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         }

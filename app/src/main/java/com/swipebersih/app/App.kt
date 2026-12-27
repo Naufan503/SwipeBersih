@@ -221,7 +221,11 @@ fun App(header: @Composable () -> Unit = {}) {
         }
     }
 
-    fun update(newErased: Set<String>, newKept: Set<String>) {
+    fun update(requested: Set<String>, newKept: Set<String>) {
+        // Favorit tidak bisa ditandai Erase (berlaku untuk penampil, mode pilih, dan swipe)
+        val locked = (requested - erased).filterTo(HashSet()) { it in favs }
+        if (locked.isNotEmpty()) toast("${locked.size} favorit dilewati. Hapus dari Favorit dulu")
+        val newErased = requested - locked
         // Mode Viewer: mengembalikan item yang sudah ada di .trash laptop
         val back = if (remote) (erased - newErased).filter { it in Remote.trashed } else emptyList()
         if (back.isNotEmpty()) scope.launch {
@@ -259,7 +263,10 @@ fun App(header: @Composable () -> Unit = {}) {
         }
     }
     // Mode Viewer: konfirmasi ada di tab Erase, file dipindah ke .trash di laptop
-    request = fun(list: List<Media>) {
+    request = fun(chosen: List<Media>) {
+        val list = chosen.filter { it.key !in favs }
+        if (list.size < chosen.size) toast("${chosen.size - list.size} favorit tidak dihapus")
+        if (list.isEmpty()) return
         if (remote) {
             // Yang masih di folder asli dipindah ke .trash; hapus permanen hanya kalau semua pilihan sudah di .trash
             val live = list.map { it.key }.filter { it !in Remote.trashed }
@@ -347,9 +354,10 @@ fun App(header: @Composable () -> Unit = {}) {
     }
 
     fun eraseMany(list: List<Media>) {
-        val ks = list.mapTo(HashSet()) { it.key }
+        val ks = list.filter { it.key !in favs }.mapTo(HashSet()) { it.key }
+        val skipped = list.size - ks.size
         update(erased + ks, kept - ks)
-        toast("${list.size} file ditandai Erase")
+        toast("${ks.size} file ditandai Erase" + if (skipped > 0) ", $skipped favorit dilewati" else "")
     }
     fun clipMany(list: List<Media>, cut: Boolean) {
         clipboard = Clip(list, cut)
