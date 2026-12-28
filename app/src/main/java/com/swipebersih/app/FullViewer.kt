@@ -1,5 +1,6 @@
 package com.swipebersih.app
 
+import androidx.compose.ui.draw.clipToBounds
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import android.app.Activity
@@ -362,7 +363,7 @@ private fun FullViewerBody(
     // Mode Viewer: ambil preview foto sekitar lebih dulu, satu per satu (yang dilihat, 5 ke depan, 2 ke belakang)
     if (Remote.active) LaunchedEffect(pagerState, pagerState.settledPage) {
         val c = pagerState.settledPage
-        for (d in intArrayOf(0, 1, 2, -1, 3, 4, -2, 5)) {
+        for (d in intArrayOf(0, 1, 2, -1, -2, 3, 4, -3, 5)) {
             val items = pagesNow.getOrNull(c + d)?.members ?: continue
             for (m in items.take(8)) {
                 currentCoroutineContext().ensureActive()
@@ -585,8 +586,8 @@ private fun FullViewerBody(
                 pageSpacing = 8.dp,
                 // video hanya bisa digeser saat UI tampil (potret dan landscape sama)
                 userScrollEnabled = !zoomed && (uiVisible || !isVideo),
-                // saat zoom, halaman sebelah disiapkan supaya pindah lewat tap langsung tampil di posisi yang sama
-                beyondViewportPageCount = if (zoomed) 1 else 0,
+                // foto depan dan belakang sudah termuat tajam, jadi tap kiri / kanan langsung tampil (saat zoom 1 saja: hemat memori)
+                beyondViewportPageCount = if (!entered) 0 else if (zoomed) 1 else 2,
                 key = { pages.getOrNull(it)?.key ?: it }
             ) { page ->
                 val vp = pages.getOrNull(page)
@@ -1144,7 +1145,7 @@ private fun MediaPage(
         translationY = offset.y
     }
 
-    Box(Modifier.fillMaxSize().then(gesture), Alignment.Center) {
+    Box(Modifier.fillMaxSize().clipToBounds().then(gesture), Alignment.Center) {
         Box(Modifier.fillMaxSize().then(layer), Alignment.Center) {
             if (m.mayHaveAlpha && m.ratio > 0f) AlphaBackdrop(alphaBg, Modifier.aspectRatio(m.ratio))
             // poster video: thumbnail dari cache dulu, gambar tajam menyusul setelah transisi (FullResImage dua tahap)

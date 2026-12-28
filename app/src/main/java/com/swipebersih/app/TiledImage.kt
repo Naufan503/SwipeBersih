@@ -190,9 +190,8 @@ fun FullResImage(
     var go by remember(uri) { mutableStateOf(preview == null || settled) }
     if (!go && settled) go = true
     var sharpReady by remember(uri) { mutableStateOf(false) }
-    val sharpAlpha by animateFloatAsState(
-        if (sharpReady || preview == null) 1f else 0f, tween(if (preview == null) 0 else 160), label = "sharp"
-    )
+    // tanpa crossfade: foto yang sudah disiapkan harus langsung tajam, supaya perbedaan antar foto terlihat
+    val sharpAlpha = if (sharpReady || preview == null) 1f else 0f
     BoxWithConstraints(modifier) {
         val w = constraints.maxWidth
         val h = constraints.maxHeight
