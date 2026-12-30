@@ -218,6 +218,41 @@ Tempat semua media bertanda Erase menunggu keputusanmu.
 
 ---
 
+## Tap pindah foto, kunci favorit, slider album
+
+- **Tap kiri / kanan:** di penampil foto, seperempat layar kiri = foto sebelumnya, seperempat kanan = berikutnya, dengan UI tampil maupun tersembunyi. Bagian tengah: ketuk = tampil / sembunyi UI, ketuk dua kali = zoom. Tidak berlaku di mode Swipe dan video.
+- **Banding foto:** tingkat dan posisi zoom ikut ke foto berikutnya. Foto di sekitar sudah disiapkan (2 di tiap sisi, 1 saat zoom).
+- **Favorit terkunci:** tidak bisa ditandai Erase atau dihapus. Lepas dari Favorit dulu.
+- **Slider album:** di daftar Album, geser naik / turun di tepi kanan untuk memilih, geser ke kiri ke namanya lalu lepas untuk membuka.
+
+## Pilah Viewer (file laptop dibuka dari HP)
+
+Ikon kedua di HP. Foto dan video tetap di laptop (mis. SD card), tampilannya sama seperti Pilah, dan tidak bercampur dengan galeri HP.
+
+### Menjalankan server di laptop
+
+1. Pasang Python 3.9 atau lebih baru (centang **Add Python to PATH**).
+2. Jalankan `server/jalankan.bat` dan isi drive-nya, atau: `python -m pip install pillow` lalu `python server/pilah_server.py D:\`
+3. Catat **alamat** dan **PIN** yang tampil.
+4. Opsional: `ffmpeg` (thumbnail dan durasi video), `pip install pillow-heif` (HEIC).
+
+### Menghubungkan HP
+
+HP dan laptop harus satu jaringan (WiFi atau USB tethering). Buka **Pilah Viewer**, isi alamat dan PIN, lalu **Hubungkan**. Berikutnya tersambung otomatis selama server menyala. Untuk USB tethering, pakai IP adapter USB dari `ipconfig`.
+
+### Yang bisa dilakukan
+
+- **Cepat dilihat:** grid memakai thumbnail, penampil memakai preview seukuran layar (cache HP maksimal 300 MB), file asli hanya diambil saat zoom.
+- **Hapus:** file pindah ke `.trash` di SD card dan tampil di tab Erase. Bisa dikembalikan dari HP. Hapus permanen hanya kalau semua yang dipilih sudah di `.trash`.
+- **Favorit:** disimpan di SD card.
+- **Salin / pindah:** antar folder laptop, dari HP ke laptop, dan dari laptop ke HP (`DCIM/Laptop`). Pindah dari HP meminta izin hapus dari Android.
+
+### Data di komputer dan keamanan
+
+- SD card: `.pilah/` (PIN, favorit, thumbnail) dan `.trash/`. SD card harus bisa ditulisi (saklar LOCK terbuka).
+- Laptop: preview di `%TEMP%\pilah_preview` (tidak terhapus otomatis).
+- PIN 6 digit, jeda 1 menit setelah 5 kali salah. Koneksi HTTP **tanpa enkripsi**: pakai di jaringan sendiri, jangan WiFi umum.
+
 ## Cara pakai
 
 1. Buka aplikasi dan izinkan akses foto dan video.
@@ -267,11 +302,11 @@ kosong. Menghapus data aplikasi menghapus cache ini dan dibuat ulang otomatis.
 ## Privasi dan izin
 
 Memilah, menandai, dan melihat galeri terjadi di perangkatmu. Tanda Keep, Erase, dan Favorit disimpan lokal di perangkat.
-Izin internet hanya dipakai saat kamu membuka link foto atau video web lewat "Buka dengan" Pilah, untuk menampilkan dan mengunduhnya ke folder Download.
+Izin internet dipakai untuk dua hal: membuka dan mengunduh link foto atau video web lewat "Buka dengan" Pilah, dan Pilah Viewer yang terhubung ke server di laptopmu sendiri. Foto HP hanya terkirim ke laptop kalau kamu memilih Salin atau Pindah dari HP.
 
 | Izin | Untuk apa |
 |---|---|
-| `INTERNET` | Menampilkan dan mengunduh foto / video dari link web yang dibuka lewat "Buka dengan" |
+| `INTERNET` | Link web lewat "Buka dengan" dan koneksi Pilah Viewer ke laptop |
 | `READ_MEDIA_IMAGES` | Membaca foto |
 | `READ_MEDIA_VIDEO` | Membaca video |
 | `READ_MEDIA_VISUAL_USER_SELECTED` | Akses sebagian media (Android 14+) |

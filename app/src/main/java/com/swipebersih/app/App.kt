@@ -270,6 +270,9 @@ fun App(header: @Composable () -> Unit = {}) {
         if (remote) {
             // Yang masih di folder asli dipindah ke .trash; hapus permanen hanya kalau semua pilihan sudah di .trash
             val live = list.map { it.key }.filter { it !in Remote.trashed }
+            // Optimistis: langsung hilang dari layar; kalau gagal, reload() memunculkannya lagi
+            val gone = if (live.isNotEmpty()) live.toSet() else list.mapTo(HashSet()) { it.key }
+            all = all?.filterNot { it.key in gone }
             scope.launch {
                 val n = withContext(Dispatchers.IO) {
                     runCatching { if (live.isNotEmpty()) Remote.trash(live) else Remote.delete(list.map { it.key }) }.getOrNull()

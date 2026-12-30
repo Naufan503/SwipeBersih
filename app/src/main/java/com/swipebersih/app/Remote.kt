@@ -47,6 +47,7 @@ object Remote {
         val dir = File(context.cacheDir, "remote_thumbs2").apply { mkdirs() }
         val file = File(dir, "${id}_${m.size}_${m.date}_$size.jpg")
         if (!file.exists()) {
+            waitTurn(id)
             val tmp = File.createTempFile("thumb", null, dir)
             tmp.writeBytes(thumb(id, size))
             tmp.renameTo(file)
@@ -66,6 +67,37 @@ object Remote {
         return o.getInt("done") to o.getInt("total")
     }
 
+    // Prioritas: foto yang sedang dilihat diunduh dulu; thumbnail dan foto sekitar menunggu
+    @Volatile private var focus = -1L
+    @Volatile private var focusDone = true
+
+    fun setFocus(uri: Uri?) {
+        val id = uri?.lastPathSegment?.toLongOrNull()
+        val m = id?.let { items[it] }
+        focusDone = m == null || m.isVideo || m.mime == "image/gif"
+        focus = id ?: -1L
+    }
+
+    /** Paling lama 3 detik supaya antrean tidak pernah macet. Bisa dibatalkan lewat interrupt. */
+    private fun waitTurn(id: Long) {
+        var n = 0
+        while (!focusDone && id != focus && n++ < 150) Thread.sleep(20)
+    }
+
+    /** Ulangi aksi kalau jaringan putus sebentar (aman diulang). */
+    private fun <T> retry(block: () -> T): T {
+        repeat(2) {
+            try {
+                return block()
+            } catch (e: java.net.SocketException) {
+                Thread.sleep(800)
+            } catch (e: java.net.SocketTimeoutException) {
+                Thread.sleep(800)
+            }
+        }
+        return block()
+    }
+
     private val previewLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
     private const val PREVIEW_CACHE = 300L * 1024 * 1024
 
@@ -83,7 +115,8 @@ object Remote {
         val h = maxOf(screen.widthPixels, screen.heightPixels)
         val dir = File(context.cacheDir, "remote_preview").apply { mkdirs() }
         val file = File(dir, "${id}_${m.size}_${m.date}_${w}x$h.jpg")
-        return synchronized(previewLocks.getOrPut(file.name) { Any() }) {
+        if (!file.exists()) waitTurn(id)
+        val result = synchronized(previewLocks.getOrPut(file.name) { Any() }) {
             try {
                 if (!file.exists()) {
                     val bytes = get("/preview/$id?w=$w&h=$h")
@@ -99,6 +132,8 @@ object Remote {
                 null
             }
         }
+        if (id == focus) focusDone = true
+        return result
     }
 
     /** Buang preview yang paling lama tidak dilihat kalau melewati batas. */
@@ -216,11 +251,14 @@ object Remote {
     }
 
     fun setFav(keys: Collection<String>, on: Boolean) {
-        if (keys.isNotEmpty()) post("/fav", JSONObject().put("ids", ids(keys)).put("on", on))
+        if (keys.isNotEmpty()) retry { post("/fav", JSONObject().put("ids", ids(keys)).put("on", on)) }
     }
 
     private fun act(path: String, keys: Collection<String>, extra: JSONObject.() -> Unit = {}): Int =
-        post(path, JSONObject().put("ids", ids(keys)).apply(extra)).getJSONArray("done").length()
+        JSONObject().put("ids", ids(keys)).apply(extra).let { body ->
+            // salin / pindah tidak diulang: bisa jadi ganda
+            (if (path == "/paste") post(path, body) else retry { post(path, body) }).getJSONArray("done").length()
+        }
 
     /** Semua mengembalikan jumlah file yang berhasil. */
     fun trash(keys: Collection<String>) = act("/trash", keys)

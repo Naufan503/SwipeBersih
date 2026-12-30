@@ -132,3 +132,11 @@ Kirim juga file ini bersama ZIP kode terbaru.
 - [ ] Cek: tahan lalu geser di 4 dan 20 kolom (mode kotak dan urut tanggal), geser ke tepi atas / bawah menggulir, tahan di media terpilih = melepas, tahan di media erase tidak tercampur
 - [ ] Cek: ketuk biasa tetap membuka, scroll vertikal tidak memicu select, cubit zoom tidak terganggu
 - [ ] Cek: menu Favorit dan Erase belum punya "Gaya seret-pilih" (tambahkan DragStyleMenuItems { menu = false } di menunya)
+
+- Update 23 (belum dites menyeluruh): Pilah Viewer. `RemoteActivity` (ikon launcher kedua, proses `:viewer`), `Remote.kt` (HTTP, daftar, thumbnail, preview, trash, favorit, upload), `RemoteProvider.kt` (content://<paket>.remote, baca per potongan lewat ProxyFileDescriptor), `RemoteTransfer.kt` (salin / pindah HP <-> laptop). Server: `server/pilah_server.py` (/list /status /thumb /preview /file /trash /restore /delete /paste /fav /upload; header X-Pin). Simpanan terpisah: prefs berakhiran `_remote`, lembar mini `_remote2`, cache `remote_thumbs2` dan `remote_preview` (300 MB).
+- Pelajaran: awalan `File.createTempFile` minimal 3 huruf (dulu membuat semua thumbnail Viewer gagal). Grid Viewer tidak boleh mendekode file asli. Kegagalan thumbnail Viewer jangan dicatat permanen di lembar mini. Halaman pager harus `clipToBounds` supaya foto yang di-zoom tidak menimpa halaman lain.
+- Update 24 (belum dites menyeluruh): tap tepi kiri / kanan (1/4 layar) di FullViewer, zoom terbawa antar foto, beyondViewportPageCount 2 (1 saat zoom), favorit terkunci dari Erase (App.update dan request), slider nama album (AlbumSlider di Gallery.kt).
+- [ ] Cek: tap tepi saat zoom; memori saat zoom foto besar; slider album vs gestur kembali Android
+- [ ] Cek: Viewer lewat WiFi dan USB, restore dari .trash, salin / pindah dua arah, video panjang
+- Update 25 (belum di-build/dites): optimasi Viewer. Foto yang sedang dilihat didahulukan (Remote.setFocus / waitTurn), antrean preview bisa dibatalkan (runInterruptible), trash optimistis, ulang otomatis untuk trash / restore / hapus / favorit, /list dikompres gzip.
+- Belum: file RAW (NEF/ARW/DNG) belum ikut dipindai; baca-duluan untuk video di RemoteProvider.

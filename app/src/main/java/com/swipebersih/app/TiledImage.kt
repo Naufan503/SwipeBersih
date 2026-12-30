@@ -1,5 +1,6 @@
 package com.swipebersih.app
 
+import kotlinx.coroutines.runInterruptible
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ColorSpace
@@ -203,7 +204,7 @@ fun FullResImage(
         val remote = Remote.active && uri.authority == "${context.packageName}.remote"
         var source by remember(uri) { mutableStateOf<Any?>(if (remote) null else uri) }
         if (remote) LaunchedEffect(uri) {
-            source = withContext(Dispatchers.IO) { Remote.preview(context, uri) } ?: uri
+            source = runInterruptible(Dispatchers.IO) { Remote.preview(context, uri) } ?: uri
         }
         val zoomed by remember(uri, zoom) { derivedStateOf { zoom != null && zoom.scale() > ZOOM_MIN } }
         // sekali di-zoom, pembaca file asli dipertahankan supaya tidak mengunduh ulang

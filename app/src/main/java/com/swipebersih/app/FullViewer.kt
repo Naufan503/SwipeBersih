@@ -1,5 +1,6 @@
 package com.swipebersih.app
 
+import kotlinx.coroutines.runInterruptible
 import androidx.compose.ui.draw.clipToBounds
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -360,6 +361,13 @@ private fun FullViewerBody(
         }.distinctUntilChanged().collect { k -> if (k != null) onPageNow(k) }
     }
 
+    if (Remote.active) {
+        LaunchedEffect(settledKey) {
+            Remote.setFocus(pages.getOrNull(pagerState.settledPage)?.selected(picks)?.uri)
+        }
+        DisposableEffect(Unit) { onDispose { Remote.setFocus(null) } }
+    }
+
     // Mode Viewer: ambil preview foto sekitar lebih dulu, satu per satu (yang dilihat, 5 ke depan, 2 ke belakang)
     if (Remote.active) LaunchedEffect(pagerState, pagerState.settledPage) {
         val c = pagerState.settledPage
@@ -367,7 +375,7 @@ private fun FullViewerBody(
             val items = pagesNow.getOrNull(c + d)?.members ?: continue
             for (m in items.take(8)) {
                 currentCoroutineContext().ensureActive()
-                withContext(Dispatchers.IO) { Remote.preview(context, m.uri) }
+                runInterruptible(Dispatchers.IO) { Remote.preview(context, m.uri) }
             }
         }
     }

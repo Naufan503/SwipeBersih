@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Server Pilah Viewer. Pakai: python pilah_server.py E:\\   (butuh: pip install pillow)"""
-import hashlib, io, json, mimetypes, os, secrets, shutil, socket, subprocess, sys, tempfile, threading, time
+import gzip, hashlib, io, json, mimetypes, os, secrets, shutil, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -336,6 +336,10 @@ def make_handler(lib):
         def reply(self, code, body=b"", mime="application/json"):
             self.send_response(code)
             self.send_header("Content-Type", mime)
+            # daftar ribuan file menyusut jauh; Android membuka gzip otomatis
+            if mime == "application/json" and len(body) > 4096 and "gzip" in self.headers.get("Accept-Encoding", ""):
+                body = gzip.compress(body, 5)
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(body)))
             if code >= 400:
                 self.send_header("Connection", "close")
