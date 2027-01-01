@@ -1,6 +1,8 @@
 package com.swipebersih.app
 
+import android.content.ContentValues
 import android.content.Context
+import android.provider.MediaStore
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -268,7 +270,7 @@ object Remote {
         act("/paste", keys) { put("folder", folder).put("cut", cut) }
 
     /** Kirim satu file HP ke folder di laptop. */
-    fun upload(context: Context, uri: Uri, folder: String) {
+    fun upload(context: Context, uri: Uri, folder: String, onBytes: (Long, Long) -> Unit) {
         var name = ""
         var size = -1L
         var date = 0L
@@ -287,8 +289,54 @@ object Remote {
         c.doOutput = true
         c.setFixedLengthStreamingMode(size)
         val input = context.contentResolver.openInputStream(uri) ?: throw IOException("file tidak bisa dibaca")
-        input.use { i -> c.outputStream.use { i.copyTo(it) } }
+        input.use { i -> c.outputStream.use { o -> copyCounted(i, o) { onBytes(it, size) } } }
         check(c, 200)
         c.disconnect()
+    }
+
+    private fun copyCounted(input: java.io.InputStream, out: java.io.OutputStream, onCount: (Long) -> Unit): Long {
+        val buf = ByteArray(128 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) return total
+            out.write(buf, 0, n)
+            total += n
+            onCount(total)
+        }
+    }
+
+    fun idOf(m: Media) = Uri.parse(m.key).lastPathSegment!!.toLong()
+
+    /** Unduh dari laptop ke galeri HP (DCIM/Laptop). [path] = /file/.. atau /trimfile.. */
+    fun download(context: Context, path: String, name: String, mime: String, video: Boolean, date: Long,
+                 onBytes: (Long, Long) -> Unit) {
+        val c = open(path)
+        check(c, 200)
+        val total = c.contentLengthLong
+        val resolver = context.contentResolver
+        val collection = if (video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "DCIM/Laptop/")
+            put(MediaStore.MediaColumns.DATE_TAKEN, date)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(collection, values) ?: throw IOException("Tidak bisa membuat file di HP")
+        try {
+            val got = c.inputStream.use { i -> resolver.openOutputStream(uri)!!.use { o -> copyCounted(i, o) { onBytes(it, total) } } }
+            if (total >= 0 && got != total) throw IOException("Transfer terputus")
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+    }
+
+    /** Potong video di laptop dan simpan salinannya di sana. */
+    fun trim(m: Media, start: Double, end: Double) {
+        post("/trim", JSONObject().put("ids", JSONArray().put(idOf(m))).put("start", start).put("end", end))
     }
 }

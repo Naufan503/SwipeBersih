@@ -221,6 +221,8 @@ fun App(header: @Composable () -> Unit = {}) {
         }
     }
 
+    LaunchedEffect(TrimEvents.saved) { if (TrimEvents.saved > 0) reload() }
+
     fun update(requested: Set<String>, newKept: Set<String>) {
         // Favorit tidak bisa ditandai Erase (berlaku untuk penampil, mode pilih, dan swipe)
         val locked = (requested - erased).filterTo(HashSet()) { it in favs }

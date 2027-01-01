@@ -232,6 +232,21 @@ class Library:
                     raise
         return target
 
+    def cut(self, ident, start, end, target):
+        """Potong video tanpa encode ulang."""
+        if not shutil.which("ffmpeg"):
+            raise RuntimeError("ffmpeg belum terpasang di laptop (winget install ffmpeg), lalu jalankan ulang server.")
+        source = self.path(ident)
+        if source.suffix.lower() not in VIDEO or not 0 <= start < end:
+            raise ValueError("rentang tidak valid")
+        run = subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.3f}", "-i", str(source), "-t", f"{end - start:.3f}",
+             "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-map_metadata", "0",
+             "-avoid_negative_ts", "make_zero", str(target)], capture_output=True)
+        if run.returncode != 0:
+            Path(target).unlink(missing_ok=True)
+            raise RuntimeError("ffmpeg gagal memotong video ini")
+
     def set_fav(self, ids, on):
         with self.lock:
             for i in ids:
@@ -384,6 +399,16 @@ def make_handler(lib):
                     q = parse_qs(url.query)
                     target = lib.preview(int(parts[1]), int(q["w"][0]), int(q["h"][0]))
                     self.reply(200, target.read_bytes(), "image/jpeg")
+                elif parts[0] == "trimfile":
+                    q = parse_qs(url.query)
+                    ident = int(parts[1])
+                    with tempfile.TemporaryDirectory() as folder:
+                        target = Path(folder) / ("potong" + lib.path(ident).suffix)
+                        try:
+                            lib.cut(ident, float(q["s"][0]), float(q["e"][0]), target)
+                        except RuntimeError as e:
+                            return self.reply(503, json.dumps({"error": str(e)}).encode())
+                        self.send_file(target)
                 elif parts[0] == "file":
                     self.send_file(lib.path(int(parts[1])))
                 else:
@@ -465,6 +490,14 @@ def make_handler(lib):
                 if self.path in ("/trash", "/restore", "/delete"):
                     action = getattr(lib, self.path[1:])
                     self.reply(200, json.dumps({"done": action(ids)}).encode())
+                elif self.path == "/trim":
+                    source = lib.path(ids[0])
+                    target = lib.free(source.with_name(f"{source.stem}_potong{source.suffix}"))
+                    try:
+                        lib.cut(ids[0], float(body["start"]), float(body["end"]), target)
+                    except RuntimeError as e:
+                        return self.reply(503, json.dumps({"error": str(e)}).encode())
+                    self.reply(200, b"{}")
                 elif self.path == "/paste":
                     done = lib.paste(ids, str(body["folder"]), bool(body["cut"]))
                     self.reply(200, json.dumps({"done": done}).encode())

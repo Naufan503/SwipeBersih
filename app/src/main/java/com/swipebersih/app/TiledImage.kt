@@ -1,5 +1,9 @@
 package com.swipebersih.app
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Alignment
 import kotlinx.coroutines.runInterruptible
 import android.content.Context
 import android.graphics.Bitmap
@@ -191,6 +195,10 @@ fun FullResImage(
     var go by remember(uri) { mutableStateOf(preview == null || settled) }
     if (!go && settled) go = true
     var sharpReady by remember(uri) { mutableStateOf(false) }
+    var failed by remember(uri) { mutableStateOf(false) }
+    // bar tipis muncul hanya kalau versi tajam belum siap setelah 150 ms
+    var slow by remember(uri) { mutableStateOf(false) }
+    LaunchedEffect(uri) { delay(150); slow = true }
     // tanpa crossfade: foto yang sudah disiapkan harus langsung tajam, supaya perbedaan antar foto terlihat
     val sharpAlpha = if (sharpReady || preview == null) 1f else 0f
     BoxWithConstraints(modifier) {
@@ -220,9 +228,15 @@ fun FullResImage(
             AsyncImage(
                 request, null, Modifier.fillMaxSize().graphicsLayer { alpha = sharpAlpha },
                 contentScale = ContentScale.Fit,
-                onSuccess = { sharpReady = true; onReady?.invoke() }
+                onSuccess = { sharpReady = true; onReady?.invoke() },
+                onError = { failed = true }
             )
             if (zoom != null && w > 0 && h > 0 && (!remote || everZoomed)) TileLayer(uri, w, h, zoom)
+        }
+        if (slow && !sharpReady && !failed) {
+            androidx.compose.material3.LinearProgressIndicator(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp).width(140.dp)
+            )
         }
     }
 }

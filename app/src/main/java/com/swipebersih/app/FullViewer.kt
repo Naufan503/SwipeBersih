@@ -636,6 +636,8 @@ private fun FullViewerBody(
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    var trimFor by remember { mutableStateOf<Pair<Media, Long>?>(null) }
+                    trimFor?.let { (video, ms) -> TrimDialog(video, ms) { trimFor = null } }
                     IconButton(onClick = { if (orient != 0) orient = 0 else onClose() }) {
                         Icon(Icons.Default.ArrowBack, "Kembali", tint = Color.White)
                     }
@@ -650,6 +652,11 @@ private fun FullViewerBody(
                                 style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
+                    if (isVideo) TextButton(onClick = {
+                        val video = current ?: return@TextButton
+                        val ms = if (video.durationMs > 0) video.durationMs else player.duration
+                        if (ms > 500) { player.pause(); trimFor = video to ms }
+                    }) { Text("Potong", color = Color.White) }
                     IconButton(onClick = { current?.let { onLocate(it, false) } }, enabled = current != null) {
                         Icon(LocateAllIcon, "Cari di Semua media", tint = Color.White)
                     }

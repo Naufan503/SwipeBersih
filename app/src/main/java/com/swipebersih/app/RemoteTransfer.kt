@@ -23,7 +23,7 @@ import kotlinx.coroutines.withContext
 fun RemoteTransferRow(clipboard: Clip?, folder: String, onDone: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf<String?>(null) }
+    var meter by remember { mutableStateOf<TransferMeter?>(null) }
     var move by remember { mutableStateOf(false) }
     fun toast(t: String) = Toast.makeText(context, t, Toast.LENGTH_LONG).show()
 
@@ -33,11 +33,21 @@ fun RemoteTransferRow(clipboard: Clip?, folder: String, onDone: () -> Unit) {
         val clip = r.data?.clipData
         val uris = if (clip != null) List(clip.itemCount) { clip.getItemAt(it).uri } else listOfNotNull(r.data?.data)
         scope.launch {
-            val sent = uris.filterIndexed { i, uri ->
-                status = "Mengirim ${i + 1}/${uris.size}"
-                withContext(Dispatchers.IO) { runCatching { Remote.upload(context, uri, folder) }.isSuccess }
+            val sizes = withContext(Dispatchers.IO) {
+                uris.map { u -> runCatching { context.contentResolver.openFileDescriptor(u, "r")!!.use { it.statSize } }.getOrDefault(0L) }
             }
-            status = null
+            val progress = TransferMeter(sizes.sum())
+            meter = progress
+            var before = 0L
+            val sent = uris.filterIndexed { i, uri ->
+                progress.label = "Mengirim ke laptop ${i + 1}/${uris.size}"
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching { Remote.upload(context, uri, folder) { n, _ -> progress.update(before + n) } }.isSuccess
+                }
+                before += sizes[i]
+                ok
+            }
+            meter = null
             toast("${sent.size} dari ${uris.size} file terkirim ke $folder")
             onDone()
             // Pindah: hanya yang sudah terkirim. Android tetap meminta izin hapus di HP.
@@ -59,17 +69,24 @@ fun RemoteTransferRow(clipboard: Clip?, folder: String, onDone: () -> Unit) {
     fun save(c: Clip) {
         scope.launch {
             var ok = 0
+            val progress = TransferMeter(c.items.sumOf { it.size })
+            meter = progress
+            var before = 0L
             c.items.forEachIndexed { i, m ->
-                status = "Menyimpan ${i + 1}/${c.items.size}"
+                progress.label = "Menyalin ke HP ${i + 1}/${c.items.size}: ${m.name}"
                 val done = withContext(Dispatchers.IO) {
-                    copyMedia(context, m, "DCIM/Laptop/").ok.also {
+                    runCatching {
+                        Remote.download(context, "/file/${Remote.idOf(m)}", m.name, m.mime, m.isVideo, m.date) { n, _ ->
+                            progress.update(before + n)
+                        }
                         // Potong: file di laptop masuk .trash, hanya kalau salinannya berhasil
-                        if (it && c.cut) runCatching { Remote.trash(listOf(m.key)) }
-                    }
+                        if (c.cut) runCatching { Remote.trash(listOf(m.key)) }
+                    }.isSuccess
                 }
+                before += m.size
                 if (done) ok++
             }
-            status = null
+            meter = null
             toast("$ok dari ${c.items.size} file tersimpan di HP (DCIM/Laptop)")
             onDone()
         }
@@ -79,8 +96,8 @@ fun RemoteTransferRow(clipboard: Clip?, folder: String, onDone: () -> Unit) {
         Modifier.fillMaxWidth().padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically
     ) {
-        val s = status
-        if (s != null) Text(s, Modifier.padding(12.dp))
+        val progress = meter
+        if (progress != null) progress.View()
         else {
             TextButton(onClick = { pick(false) }) { Text("Salin dari HP") }
             TextButton(onClick = { pick(true) }) { Text("Pindah dari HP") }

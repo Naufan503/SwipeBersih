@@ -140,3 +140,4 @@ Kirim juga file ini bersama ZIP kode terbaru.
 - [ ] Cek: Viewer lewat WiFi dan USB, restore dari .trash, salin / pindah dua arah, video panjang
 - Update 25 (belum di-build/dites): optimasi Viewer. Foto yang sedang dilihat didahulukan (Remote.setFocus / waitTurn), antrean preview bisa dibatalkan (runInterruptible), trash optimistis, ulang otomatis untuk trash / restore / hapus / favorit, /list dikompres gzip.
 - Belum: file RAW (NEF/ARW/DNG) belum ikut dipindai; baca-duluan untuk video di RemoteProvider.
+- Update 26 (belum di-build/dites): progres transfer (Transfer.kt), potong video (Trim.kt; HP: MediaMuxer, laptop: /trim dan /trimfile dengan ffmpeg), bar tipis saat foto belum tajam.
