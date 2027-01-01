@@ -432,7 +432,7 @@ fun App(header: @Composable () -> Unit = {}) {
     // Penanda foto terakhir dilihat hanya berlaku untuk grid yang tampil tepat setelah viewer ditutup
     LaunchedEffect(Unit) { LastViewed.clear() }
     // Penanda yang tidak diambil grid mana pun (mis. viewer dibuka dari tab tanpa grid) dibersihkan
-    LaunchedEffect(viewer) { if (viewer == null) { ViewerEvents.viewing = null; delay(800); LastViewed.clear() } }
+    LaunchedEffect(viewer) { if (viewer == null) { ViewerEvents.viewing = null; delay(3000); LastViewed.clear() } }
     // Panaskan ExoPlayer saat grid diam, supaya membuka viewer tidak menunggu pembuatannya
     LaunchedEffect(Unit) { delay(1500); ViewerPlayer.prewarm(context) }
 

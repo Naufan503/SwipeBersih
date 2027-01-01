@@ -92,13 +92,12 @@ import kotlin.math.sin
 enum class RepeatKind(val label: String) { ONE("Video"), FOLDER("Folder"), OFF("Off") }
 
 /** Jeda setelah frame pertama viewer sebelum dekode tajam dimulai. Pendek: tidak ada animasi buka, blur harus cepat hilang. */
-private const val ViewerSettleMs = 60L
+private const val ViewerSettleMs = 0L
 
 /** Setelah viewer ditutup: dekode tajam grid ditahan sebentar supaya grid sempat tampil dulu dari thumbnail. */
 private const val ViewerExitHoldMs = 150L
 
 /** Release player ditunda setelah viewer ditutup (release cukup berat, jangan bersaing dengan grid yang baru tampil). */
-private const val PlayerReleaseDelayMs = 600L
 
 private val FavColor = Color(0xFFFFC107)
 private val AlphaBgNames = listOf("Papan catur", "Putih", "Hitam")
@@ -346,7 +345,7 @@ private fun FullViewerBody(
         for (m in items) {
             context.imageLoader.enqueue(
                 ImageRequest.Builder(context).data(m.uri)
-                    .size(dm.widthPixels, dm.heightPixels).scale(Scale.FIT).build()
+                    .size(dm.widthPixels, dm.heightPixels).scale(Scale.FIT).dispatcher(Dispatchers.IO).build()
             )
         }
     }
@@ -388,7 +387,7 @@ private fun FullViewerBody(
         val c = pagerState.settledPage
         if (pages.getOrNull(c)?.members?.firstOrNull()?.isVideo == true) return@LaunchedEffect
         val near = ArrayList<Media>()
-        for (d in 0..24) {
+        for (d in 0..8) {
             for (i in if (d == 0) intArrayOf(c) else intArrayOf(c + d, c - d)) {
                 pages.getOrNull(i)?.members?.firstOrNull()?.takeIf { !it.isVideo }?.let { near.add(it) }
             }
@@ -463,13 +462,11 @@ private fun FullViewerBody(
         player.addListener(listener)
         onDispose {
             player.removeListener(listener)
-            // release ExoPlayer cukup berat: ditunda sampai animasi tutup selesai (tetap di main looper,
-            // karena ExoPlayer hanya boleh diakses dari thread aplikasinya)
+            // Init / release ExoPlayer membekukan main thread: satu instance dipakai ulang.
+            // stop() melepas decoder video, jadi tidak ada codec yang tertahan.
             player.pause()
-            Handler(Looper.getMainLooper()).postDelayed({
-                player.release()
-                ViewerPlayer.prewarmLater(context)
-            }, PlayerReleaseDelayMs)
+            player.stop()
+            player.clearMediaItems()
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.pause() }
@@ -984,6 +981,7 @@ private fun MediaPage(
     LaunchedEffect(alignCenter) { if (alignCenter && m.isVideo) offset = Offset.Zero }
 
     LaunchedEffect(isZoomed, active) { if (active) zoomCb(isZoomed) }
+    val activeNow by rememberUpdatedState(active)
     val viewCb by rememberUpdatedState(onView)
     val sideCb by rememberUpdatedState(onSide)
     LaunchedEffect(active, scale, offset) {
@@ -1174,7 +1172,7 @@ private fun MediaPage(
                         Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (mm.key == showKey) 1f else 0f }) {
                             FullResImage(
                                 mm.uri, Modifier.fillMaxSize(),
-                                zoom = if (abs(i - si) <= 1 || mm.key == showKey) ZoomInfo({ scale }, { offset }, { rotDeg }) else null,
+                                zoom = if (abs(i - si) <= 1 || mm.key == showKey) ZoomInfo({ if (activeNow) scale else 1f }, { offset }, { rotDeg }) else null,
                                 onReady = { ready[mm.key] = true },
                                 previewKey = mm.key
                             )
@@ -1432,21 +1430,14 @@ private fun InfoDialog(m: Media, onDismiss: () -> Unit) {
  * dibuka. [take] memberi instance yang sudah jadi (atau membuat baru kalau belum ada).
  */
 object ViewerPlayer {
-    private var spare: ExoPlayer? = null
-    private val handler = Handler(Looper.getMainLooper())
+    private var shared: ExoPlayer? = null
 
     fun take(context: Context): ExoPlayer {
-        val p = spare
-        spare = null
-        return (p ?: ExoPlayer.Builder(context.applicationContext).build()).apply { playWhenReady = true }
+        prewarm(context)
+        return shared!!.apply { playWhenReady = true }
     }
 
     fun prewarm(context: Context) {
-        if (spare == null) spare = ExoPlayer.Builder(context.applicationContext).build()
-    }
-
-    fun prewarmLater(context: Context, delayMs: Long = 1200L) {
-        val app = context.applicationContext
-        handler.postDelayed({ prewarm(app) }, delayMs)
+        if (shared == null) shared = ExoPlayer.Builder(context.applicationContext).build()
     }
 }

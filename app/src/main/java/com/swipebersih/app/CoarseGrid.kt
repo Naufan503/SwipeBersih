@@ -647,7 +647,7 @@ internal fun CoarseGrid(
     }
     val markT = remember { Animatable(0f) }
     var markOn by remember { mutableStateOf(false) }
-    LaunchedEffect(markIdx) {
+    LaunchedEffect(markIdx, ViewerEvents.closed) {
         if (markIdx < 0) {
             if (markKey != null) onMarkDone()
             return@LaunchedEffect

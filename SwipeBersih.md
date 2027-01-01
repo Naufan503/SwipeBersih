@@ -141,3 +141,5 @@ Kirim juga file ini bersama ZIP kode terbaru.
 - Update 25 (belum di-build/dites): optimasi Viewer. Foto yang sedang dilihat didahulukan (Remote.setFocus / waitTurn), antrean preview bisa dibatalkan (runInterruptible), trash optimistis, ulang otomatis untuk trash / restore / hapus / favorit, /list dikompres gzip.
 - Belum: file RAW (NEF/ARW/DNG) belum ikut dipindai; baca-duluan untuk video di RemoteProvider.
 - Update 26 (belum di-build/dites): progres transfer (Transfer.kt), potong video (Trim.kt; HP: MediaMuxer, laptop: /trim dan /trimfile dengan ffmpeg), bar tipis saat foto belum tajam.
+- Update 27 (belum di-build/dites), dari ANALISIS_PERBAIKAN.md: 2.1-2.5 (penanda), 3.2, 3.5 (satu ExoPlayer), 4.1 (TileSource hanya halaman aktif saat zoom), 4.5, warm ±8, 6.3 (VIBRATE).
+- Belum: 3.1, 3.3, 4.2-4.4, 5.1-5.6, 6.1, 6.2, cache bitmap terpadu (puncak memori saat CoarseGrid).

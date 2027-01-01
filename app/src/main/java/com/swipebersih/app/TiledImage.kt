@@ -259,7 +259,7 @@ private fun TileLayer(uri: Uri, w: Int, h: Int, zoom: ZoomInfo) {
     // Buka pembaca (hanya baca header, murah) sebentar setelah foto tampil, supaya zoom pertama tidak menunggu
     LaunchedEffect(uri, want) {
         if (src != null || failed) return@LaunchedEffect
-        if (!want) delay(350)
+        if (!want) return@LaunchedEffect // belum di-zoom: tidak ada decoder full-res
         var opened: TileSource? = null
         try {
             withContext(Dispatchers.IO) { opened = TileSource.open(context, uri) }

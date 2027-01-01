@@ -408,8 +408,17 @@ fun MediaGrid(
     // grid tidak lagi dibuang saat viewer terbuka: penanda diambil saat viewer ditutup
     // Ditimpa (termasuk jadi null) tiap viewer ditutup: penanda lama yang animasinya terpotong tidak boleh tersisa
     var seenClose by remember { mutableIntStateOf(ViewerEvents.closed) }
+    var markEvent by remember { mutableIntStateOf(0) }
+    // 2.2 kolom saat penanda diambil: ganti kolom karena tombol "Cari" tidak boleh menghapus penanda
+    var markCols by remember { mutableIntStateOf(cols) }
+    val colsNow by rememberUpdatedState(cols)
     LaunchedEffect(ViewerEvents.closed) {
-        if (ViewerEvents.closed != seenClose) { seenClose = ViewerEvents.closed; markKey = LastViewed.take() }
+        if (ViewerEvents.closed != seenClose) {
+            seenClose = ViewerEvents.closed
+            markKey = LastViewed.take()
+            markCols = colsNow
+            markEvent++
+        }
     }
     // grid rapat yang melipat burst hanya punya tile sampul: penanda untuk anggota burst lain diarahkan ke sampulnya
     // (lookup peta yang sudah jadi, tanpa menghitung ulang burst di main thread)
@@ -420,7 +429,8 @@ fun MediaGrid(
     LaunchedEffect(cols) {
         // tiba di jumlah kolom tempat ketuk langsung membuka foto: border tepi berkedip
         if (prevCols > DirectOpenCols && cols <= DirectOpenCols) blink()
-        if (cols != prevCols) markKey = null
+        if (cols != prevCols && cols != markCols) markKey = null
+        if (cols != prevCols) markCols = -1
         prevCols = cols
     }
     val selecting = selection.active
@@ -471,8 +481,8 @@ fun MediaGrid(
         //    (kembali dari grid rapat: lanjut dari sel di tengah layar terakhir);
         // 3) tunggu viewport stabil setelah bar sistem muncul, pastikan media berada di zona aman (jarak 72dp dari tepi
         //    atas/bawah), geser ke tengah kalau belum, baru kedipkan border-nya.
-        LaunchedEffect(ViewerEvents.closed) {
-            val mk = markKey ?: LastViewed.take()
+        LaunchedEffect(markEvent) {
+            val mk = markKey
             val anchorKey = GridAnchors.take(state)
             val mi = if (mk == null) -1 else cells.indexOfFirst {
                 (it is TileCell && it.m.key == mk) || (it is GroupCell && it.members.any { x -> x.key == mk })
@@ -488,7 +498,15 @@ fun MediaGrid(
             } else {
                 snapshotFlow { state.layoutInfo.visibleItemsInfo.size }.first { it > 0 }
                 delay(50)
-                withFrameNanos { }
+                var height = -1
+                var stable = 0
+                var frames = 0
+                while (stable < 3 && frames++ < 40) {
+                    withFrameNanos { }
+                    val now = state.layoutInfo.viewportSize.height
+                    if (now == height) stable++ else stable = 0
+                    height = now
+                }
                 var li = state.layoutInfo
                 val safe = with(density) { 72.dp.roundToPx() }
                 fun inSafeZone(): Boolean {
