@@ -143,3 +143,6 @@ Kirim juga file ini bersama ZIP kode terbaru.
 - Update 26 (belum di-build/dites): progres transfer (Transfer.kt), potong video (Trim.kt; HP: MediaMuxer, laptop: /trim dan /trimfile dengan ffmpeg), bar tipis saat foto belum tajam.
 - Update 27 (belum di-build/dites), dari ANALISIS_PERBAIKAN.md: 2.1-2.5 (penanda), 3.2, 3.5 (satu ExoPlayer), 4.1 (TileSource hanya halaman aktif saat zoom), 4.5, warm ±8, 6.3 (VIBRATE).
 - Belum: 3.1, 3.3, 4.2-4.4, 5.1-5.6, 6.1, 6.2, cache bitmap terpadu (puncak memori saat CoarseGrid).
+- Update 28 (belum di-build/dites): saat zoom, TileSource aktif untuk halaman tampil dan 1 tetangga di tiap sisi.
+- Update 29 (belum di-build/dites): pencarian penanda mengikuti perubahan daftar sel; PELACAK SEMENTARA trace() (toast + log PilahMark) di Gallery, CoarseGrid, onLocate. Hapus setelah penyebab nyasar ketemu.
+- Update 30 (belum di-build/dites): PERBAIKAN nyasar. Saat daftar viewer ditukar ke daftar burst terlipat, pager bertahan di nomor halaman lama (selisih = jumlah foto burst yang terlipat), ~0,6-0,9 dtk setelah dibuka. Sekarang PagerState dibuat dengan remember biasa + cek ulang berdasarkan key. Toast pelacak dimatikan.

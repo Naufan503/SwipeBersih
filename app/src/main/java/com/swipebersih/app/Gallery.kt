@@ -1,5 +1,6 @@
 package com.swipebersih.app
 
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.activity.compose.BackHandler
@@ -108,6 +109,8 @@ internal object LastViewed {
 /** Dinaikkan tiap viewer ditutup: grid yang tetap tampil di belakang viewer mengambil penanda foto terakhir. */
 internal object ViewerEvents {
     var closed by mutableIntStateOf(0)
+    /** Dinaikkan tiap viewer dibuka. */
+    var opened by mutableIntStateOf(0)
     /** Media yang sedang tampil di viewer (null = viewer tertutup): grid di belakang viewer menyusul posisinya lebih dulu. */
     var viewing by mutableStateOf<String?>(null)
 }
@@ -412,12 +415,19 @@ fun MediaGrid(
     // 2.2 kolom saat penanda diambil: ganti kolom karena tombol "Cari" tidak boleh menghapus penanda
     var markCols by remember { mutableIntStateOf(cols) }
     val colsNow by rememberUpdatedState(cols)
+    // buka media lagi selagi penanda masih jalan: penanda lama langsung dibuang supaya tidak menumpuk
+    var seenOpen by remember { mutableIntStateOf(ViewerEvents.opened) }
+    LaunchedEffect(ViewerEvents.opened) {
+        if (ViewerEvents.opened != seenOpen) { seenOpen = ViewerEvents.opened; markKey = null }
+    }
+    var touched by remember { mutableStateOf(false) }
     LaunchedEffect(ViewerEvents.closed) {
         if (ViewerEvents.closed != seenClose) {
             seenClose = ViewerEvents.closed
             markKey = LastViewed.take()
             markCols = colsNow
             markEvent++
+            touched = false
         }
     }
     // grid rapat yang melipat burst hanya punya tile sampul: penanda untuk anggota burst lain diarahkan ke sampulnya
@@ -481,47 +491,63 @@ fun MediaGrid(
         //    (kembali dari grid rapat: lanjut dari sel di tengah layar terakhir);
         // 3) tunggu viewport stabil setelah bar sistem muncul, pastikan media berada di zona aman (jarak 72dp dari tepi
         //    atas/bawah), geser ke tengah kalau belum, baru kedipkan border-nya.
-        LaunchedEffect(markEvent) {
+        // kunci efek memuat [cells]: kalau daftar disusun ulang selagi mencari, indeks lama tidak boleh dipakai
+        LaunchedEffect(markEvent, cells) {
             val mk = markKey
             val anchorKey = GridAnchors.take(state)
-            val mi = if (mk == null) -1 else cells.indexOfFirst {
+            if (mk == null) {
+                anchorKey?.let { key ->
+                    val idx = if (key.isEmpty()) 0 else cellIndexOfKey(cells, key)
+                    if (idx >= 0) state.scrollToItem(idx, -(constraints.maxHeight / 2 - constraints.maxWidth / cols / 2))
+                }
+                return@LaunchedEffect
+            }
+            val mi = cells.indexOfFirst {
                 (it is TileCell && it.m.key == mk) || (it is GroupCell && it.members.any { x -> x.key == mk })
             }
             if (mi < 0) {
-                anchorKey?.let { key ->
-                    val idx = if (key.isEmpty()) 0 else cellIndexOfKey(cells, key)
-                    if (idx >= 0) {
-                        val tile = constraints.maxWidth / cols
-                        state.scrollToItem(idx, -(constraints.maxHeight / 2 - tile / 2))
-                    }
-                }
-            } else {
-                snapshotFlow { state.layoutInfo.visibleItemsInfo.size }.first { it > 0 }
-                delay(50)
-                var height = -1
-                var stable = 0
-                var frames = 0
-                while (stable < 3 && frames++ < 40) {
-                    withFrameNanos { }
-                    val now = state.layoutInfo.viewportSize.height
-                    if (now == height) stable++ else stable = 0
-                    height = now
-                }
-                var li = state.layoutInfo
-                val safe = with(density) { 72.dp.roundToPx() }
-                fun inSafeZone(): Boolean {
-                    val v = li.visibleItemsInfo.firstOrNull { it.index == mi } ?: return false
-                    return v.offset.y >= safe && v.offset.y + v.size.height <= li.viewportSize.height - safe
-                }
-                if (!inSafeZone()) {
-                    val tile = li.viewportSize.width / cols
-                    state.scrollToItem(mi, -(li.viewportSize.height / 2 - tile / 2))
-                    withFrameNanos { }
-                }
-                markBlink.snapTo(0f)
-                markBlink.animateTo(MarkTotalMs, tween(MarkTotalMs.toInt(), easing = LinearEasing))
-                markBlink.snapTo(-1f)
+                // jangan dibuang: daftar bisa belum lengkap, efek diulang saat [cells] berubah
+                if (cells.isNotEmpty()) trace(context, "Penanda: media tidak ada di daftar ini (${cells.size} sel, $cols kolom)")
+                return@LaunchedEffect
             }
+            // tunggu grid memakai daftar ini dan tingginya stabil (bar sistem kembali)
+            snapshotFlow { state.layoutInfo.totalItemsCount }.first { it == cells.size }
+            var height = -1
+            var stable = 0
+            var frames = 0
+            while (stable < 3 && frames++ < 40) {
+                withFrameNanos { }
+                val now = state.layoutInfo.viewportSize.height
+                if (now == height) stable++ else stable = 0
+                height = now
+            }
+            val safe = with(density) { 72.dp.roundToPx() }
+            fun visibleInfo() = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == mi }
+            fun inSafeZone(): Boolean {
+                val v = visibleInfo() ?: return false
+                return v.offset.y >= safe && v.offset.y + v.size.height <= state.layoutInfo.viewportSize.height - safe
+            }
+            var tries = 0
+            while (!touched && !inSafeZone() && tries++ < 3) {
+                val li = state.layoutInfo
+                state.scrollToItem(mi, -(li.viewportSize.height / 2 - li.viewportSize.width / cols / 2))
+                withFrameNanos { }
+                // di awal / akhir daftar item tidak bisa ditaruh di tengah: cukup terlihat
+                if (visibleInfo() != null && (!state.canScrollBackward || !state.canScrollForward)) break
+            }
+            val name = when (val c = cells[mi]) {
+                is TileCell -> c.m.name
+                is GroupCell -> c.members.firstOrNull { it.key == mk }?.name + " (dalam burst)"
+                else -> "?"
+            }
+            trace(context, "Penanda: $name | sel ${mi + 1}/${cells.size} | $cols kolom | " +
+                if (visibleInfo() != null) "terlihat" else "TIDAK terlihat")
+            // tunggu foto selesai mengecil, baru berkedip
+            snapshotFlow { CloseAnim.req }.first { it == null }
+            val total = if (CloseAnim.shortBlink) ShortBlinkMs else MarkTotalMs
+            markBlink.snapTo(0f)
+            markBlink.animateTo(total, tween(total.toInt(), easing = LinearEasing))
+            markBlink.snapTo(-1f)
             markKey = null
         }
         val pos = remember(cells, cols) { GridPos(cells, cols) }
@@ -540,7 +566,7 @@ fun MediaGrid(
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        markKey = null // sentuhan apa pun menghentikan penanda foto terakhir
+                        touched = true // penanda tetap jalan, tapi grid tidak lagi digeser paksa
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.changes.count { it.pressed } >= 2) {
@@ -830,8 +856,11 @@ fun MediaGrid(
                         Modifier.aspectRatio(1f)
                     }
                     // Grid rapat: satu node per tile, digambar langsung (tanpa Box/Image/clickable per tile)
+                    val tracked by remember(m.key) { derivedStateOf { CloseAnim.tracks(m.key) } }
                     if (coarse) ThumbLite(m, tilePx, frame, selected = sel, loadDelayMs = 140L) else Box(
-                        frame.combinedClickable(
+                        frame.closeTarget(m.key.takeIf { tracked })
+                            .graphicsLayer { alpha = if (CloseAnim.req?.key == m.key) 0f else 1f }
+                            .combinedClickable(
                             onClick = { if (selection.active && !showChecks) selection.toggle(m.key) else onOpen(m) },
                             // media erase dalam kelompok yang terbuka: ketuk dua kali = lipat lagi
                             onDoubleClick = groupOf[m.key]?.let { gid -> { expanded = expanded - gid } }
@@ -911,8 +940,11 @@ fun MediaGrid(
                         selection.active = true
                         selection.keys = if (groupSel) selection.keys - ks.toSet() else selection.keys + ks
                     }
+                    val tracked by remember(c.members) { derivedStateOf { c.members.firstOrNull { CloseAnim.tracks(it.key) }?.key } }
                     Box(
-                        gframe.combinedClickable(
+                        gframe.closeTarget(tracked)
+                            .graphicsLayer { alpha = if (tracked != null && CloseAnim.req?.key == tracked) 0f else 1f }
+                            .combinedClickable(
                             onClick = {
                                 if (selection.active && !showChecks) toggleGroup()
                                 else if (c.burst) onOpen(first)
@@ -1520,6 +1552,11 @@ fun AlbumList(
         AlbumSlider(sorted.map { it.name }, gridState, onOpen)
         }
     }
+}
+
+/** Pelacak sementara untuk masalah penanda: tampil di layar dan di logcat (tag PilahMark). */
+internal fun trace(context: android.content.Context, text: String) {
+    android.util.Log.d("PilahMark", text)
 }
 
 /** Slider nama album di tepi kanan: geser naik / turun untuk memilih, geser ke kiri ke namanya lalu lepas = buka. */

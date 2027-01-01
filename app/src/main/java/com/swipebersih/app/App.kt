@@ -1,5 +1,8 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.swipebersih.app
 
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import android.app.Activity
 import android.provider.MediaStore
 import android.widget.Toast
@@ -425,7 +428,16 @@ fun App(header: @Composable () -> Unit = {}) {
         return
     }
 
-    fun closeViewer() { LastViewed.commit(); viewer = null; ViewerEvents.closed++ }
+    fun closeViewer() {
+        val k = ViewerEvents.viewing
+        val m = viewer?.list?.firstOrNull { it.key == k }
+        // tanpa tile tujuan, media sudah di-erase, atau preview diputar: tutup instan seperti biasa
+        val animate = m != null && CloseAnim.target?.first == m.key &&
+            (viewer?.restore == true || showErased || m.key !in erased) && store.rotation(m.key) % 360 == 0
+        CloseAnim.shortBlink = animate
+        CloseAnim.req = if (animate && m != null) CloseAnim.Req(m.key, m.uri, m.ratio) else null
+        LastViewed.commit(); viewer = null; ViewerEvents.closed++
+    }
     // Grid tetap tampil di belakang viewer (viewer ditumpuk di atasnya, di akhir fungsi ini), jadi menutup viewer
     // tidak menyusun ulang daftar maupun memuat ulang thumbnail.
 
@@ -487,7 +499,12 @@ fun App(header: @Composable () -> Unit = {}) {
 
     Box(Modifier.fillMaxSize()) {
     Column(
-        Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()
+        Modifier.fillMaxSize().background(Color.Black)
+            // inset tetap walau bar sistem disembunyikan viewer: grid di belakang tidak ikut naik / turun
+            .windowInsetsPadding(
+                WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+            )
             // tertutup viewer penuh: tetap tersusun (supaya instan saat kembali) tapi tidak digambar ulang tiap frame
             .drawWithContent { if (viewer == null) drawContent() }
     ) {
@@ -618,7 +635,10 @@ fun App(header: @Composable () -> Unit = {}) {
     }
         // Viewer layar penuh, ditumpuk di atas grid. pointerInput kosong menahan sentuhan supaya tidak tembus ke grid.
         val vr = viewer
+        if (vr == null) CloseAnimOverlay()
         if (vr != null) {
+            // buka media baru selagi animasi tutup masih jalan: animasi lama langsung dibuang
+            DisposableEffect(Unit) { CloseAnim.req = null; ViewerEvents.opened++; onDispose {} }
             Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
             FullViewer(
                 snapshot = vr.list, startKey = vr.startKey, existing = existing, erased = erased, store = store,
@@ -630,7 +650,10 @@ fun App(header: @Composable () -> Unit = {}) {
                     val mark = if (!hidden) m.key else media
                         .filter { it.key !in erased && (!toFolder || it.folder == m.folder) }
                         .minByOrNull { abs(it.date - m.date) }?.key
+                    CloseAnim.shortBlink = false
                     LastViewed.mark(mark)
+                    trace(context, "Cari: ${m.name} → " + (if (toFolder) "album ${m.folder}" else "semua media") +
+                        if (mark != m.key) " (posisi terdekat)" else "")
                     if (!filter.accepts(m)) filter = MediaFilter.ALL
                     colsF.floatValue = 4f
                     if (toFolder) { tab = HomeTab.ALBUM; album = m.folder } else { tab = HomeTab.MEDIA }
@@ -666,7 +689,7 @@ private fun HomeBar(
 ) {
     // Video / Foto menyala sesuai filter di semua tab (keduanya menyala = semua), dan menyatu saat keduanya menyala
     val merged = filter == MediaFilter.ALL
-    NavigationBar {
+    NavigationBar(windowInsets = WindowInsets.systemBarsIgnoringVisibility.only(WindowInsetsSides.Bottom)) {
         BarItem(
             Icons.Default.Videocam, "Video", Modifier.weight(1f),
             selected = filter != MediaFilter.PHOTO,

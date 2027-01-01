@@ -1,5 +1,8 @@
 package com.swipebersih.app
 
+import android.view.WindowManager
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -22,6 +25,14 @@ import coil.decode.VideoFrameDecoder
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // jendela selalu penuh sampai belakang status bar: sembunyi / tampil bar tidak mengubah ukuran layar app
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         startLog("onCreate")
         // Mulai membaca file pengaturan (daftar keep/erase/favorit bisa besar) di thread lain selagi UI disiapkan
         getSharedPreferences("marks", MODE_PRIVATE)

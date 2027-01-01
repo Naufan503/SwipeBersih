@@ -1,5 +1,8 @@
 package com.swipebersih.app
 
+import kotlinx.coroutines.flow.first
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import android.graphics.Paint
 import android.graphics.Rect as IRect
 import android.graphics.RectF
@@ -622,6 +625,7 @@ internal fun CoarseGrid(
     }
 
     // ---- penanda foto terakhir dilihat ----
+    val traceContext = androidx.compose.ui.platform.LocalContext.current
     val markIdx = remember(cells, markKey) {
         if (markKey == null) -1 else cells.indexOfFirst { it is TileCell && it.m.key == markKey }
     }
@@ -647,34 +651,59 @@ internal fun CoarseGrid(
     }
     val markT = remember { Animatable(0f) }
     var markOn by remember { mutableStateOf(false) }
+    var touched by remember { mutableStateOf(false) }
+    // posisi tile media yang dilihat, dilaporkan untuk animasi tutup
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var closeCell by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    val viewingNow = ViewerEvents.viewing
+    LaunchedEffect(viewKey, viewingNow, cells) {
+        if (viewKey == null || viewingNow == null) return@LaunchedEffect
+        val i = cells.indexOfFirst { it is TileCell && it.m.key == viewKey }
+        closeCell = if (i >= 0) viewingNow to i else null
+    }
+    LaunchedEffect(layout, closeCell) {
+        val (k, i) = closeCell ?: return@LaunchedEffect
+        if (i >= cells.size) return@LaunchedEffect
+        snapshotFlow { Triple(scroll, origin, CloseAnim.tracks(k)) }.collect { (sc, o, on) ->
+            if (!on) return@collect
+            val row = layout.rowOfCell(i)
+            val x = o.x + layout.left + (i - layout.rowFirst[row]) * layout.pitch
+            val y = o.y + layout.rowTop[row] - sc
+            CloseAnim.target = k to Rect(x, y, x + layout.ts, y + layout.ts)
+        }
+    }
     LaunchedEffect(markIdx, ViewerEvents.closed) {
         if (markIdx < 0) {
+            markOn = false
+            touched = false
             if (markKey != null) onMarkDone()
             return@LaunchedEffect
         }
-        keepInSafeZone(markIdx)
-        markOn = true
+        if (!touched) keepInSafeZone(markIdx)
+        trace(traceContext, "Penanda (grid rapat): ${(cells[markIdx] as? TileCell)?.m?.name} | sel ${markIdx + 1}/${cells.size} | $cols kolom")
+        snapshotFlow { CloseAnim.req }.first { it == null }
+        val total = if (CloseAnim.shortBlink) ShortBlinkMs else MarkTotalMs
         markT.snapTo(0f)
-        markT.animateTo(MarkTotalMs, tween(MarkTotalMs.toInt(), easing = LinearEasing))
+        markOn = true
+        markT.animateTo(total, tween(total.toInt(), easing = LinearEasing))
         markOn = false
         onMarkDone()
     }
     // tinggi viewport berubah selagi penanda tampil (bar sistem kembali setelah viewer ditutup): sesuaikan lagi posisinya
     LaunchedEffect(heightPx) {
-        if (markOn && markIdx >= 0) keepInSafeZone(markIdx)
+        if (markOn && !touched && markIdx >= 0) keepInSafeZone(markIdx)
     }
 
     // clipToBounds: Canvas tidak memotong gambarnya sendiri, tanpa ini baris yang separuh tergulir ke atas
     // menimpa panel di atas grid (juga tanda X / lingkaran penanda yang melewati batas)
-    Box(Modifier.fillMaxSize().clipToBounds().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.clipToBounds().background(Color.Black)) {
         Box(
             Modifier.fillMaxSize()
                 // cubit dua jari: ubah jumlah kolom
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        markOn = false // sentuhan apa pun menghentikan penanda foto terakhir
-                        onMarkDone()
+                        touched = true // penanda tetap jalan sampai durasinya habis, grid tidak digeser paksa
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.changes.count { it.pressed } >= 2) {
@@ -996,12 +1025,20 @@ internal fun CoarseGrid(
                         }
                         r++
                     }
+                    // tile tujuan dikosongkan selagi foto masih mengecil ke sana
+                    val cc = closeCell
+                    if (cc != null && CloseAnim.req?.key == cc.first && cc.second < cells.size) {
+                        val cr = l.rowOfCell(cc.second)
+                        val x = l.left + (cc.second - l.rowFirst[cr]) * l.pitch
+                        val y = l.rowTop[cr] - sc
+                        nc.drawRect(x, y, x + ts, y + ts, Paint().apply { color = 0xFF000000.toInt() })
+                    }
                     // penanda foto terakhir dilihat (di atas semua tile)
                     if (mt >= 0f && markIdx >= 0) {
                         val mr = l.rowOfCell(markIdx)
                         val tx = l.left + (markIdx - l.rowFirst[mr]) * l.pitch
                         val ty = l.rowTop[mr] - sc
-                        if (cols > MarkerXCols) drawMarkerX(nc, markPaints, tx, ty, ts, mt, size.width, size.height)
+                        if (cols > MarkerXCols && !CloseAnim.shortBlink) drawMarkerX(nc, markPaints, tx, ty, ts, mt, size.width, size.height)
                         else drawMarkerBlink(nc, markPaints, tx, ty, ts, mt)
                     }
                 }

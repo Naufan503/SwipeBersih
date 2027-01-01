@@ -30,7 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -266,12 +266,23 @@ private fun FullViewerBody(
         if (pages[i].isBurst) picks[pages[i].key] = startKey
         i
     }
-    val pagerState = key(swapGen) { rememberPagerState(initialPage = if (swapGen == 0) start else swapStart) { pages.size } }
+    val pagesNow by rememberUpdatedState(pages)
+    // Sengaja BUKAN rememberPagerState: state yang bisa dipulihkan membuat pager tetap di nomor halaman lama setelah
+    // daftar ditukar, padahal burst yang terlipat sudah menggeser nomor semua halaman (viewer loncat ke foto lain)
+    var swapKey by remember { mutableStateOf<String?>(null) }
+    val pagerState = remember(swapGen) {
+        PagerState(currentPage = if (swapGen == 0) start else swapStart) { pagesNow.size }
+    }
+    // Pengaman: sesudah penukaran, halaman yang tampil harus berisi foto yang tadi dilihat
+    LaunchedEffect(pagerState) {
+        val k = swapKey ?: return@LaunchedEffect
+        val at = pagesNow.indexOfFirst { p -> p.members.any { it.key == k } }
+        if (at >= 0 && pagerState.currentPage != at) pagerState.scrollToPage(at)
+    }
     fun pageVideo(i: Int): Boolean = pages.getOrNull(i)?.members?.first()?.isVideo == true
 
     // Tukar ke daftar penuh: hanya kalau hasilnya cocok dengan existing/erased sekarang dan pager sedang diam.
     // Posisi dijaga lewat kunci foto yang sedang dilihat; halaman awal PagerState baru dihitung dari daftar penuh.
-    val pagesNow by rememberUpdatedState(pages)
     LaunchedEffect(fullPrep, existing, erased) {
         val fp = fullPrep ?: return@LaunchedEffect
         if (fp.existing !== existing || fp.erased !== erased || fp.restore != restoreMode || fp === active) return@LaunchedEffect
@@ -294,6 +305,7 @@ private fun FullViewerBody(
         val at = if (k == null) -1 else fp.pages.indexOfFirst { p -> p.members.any { it.key == k } }
         if (at < 0) return@LaunchedEffect // posisi tidak ketemu: jangan menukar (jangan pernah loncat ke awal)
         if (fp.pages[at].isBurst) picks[fp.pages[at].key] = k!!
+        swapKey = k
         swapStart = at
         swapGen++
         active = fp
@@ -605,6 +617,7 @@ private fun FullViewerBody(
                         m = m,
                         stack = stack,
                         active = pagerState.settledPage == page,
+                        near = abs(pagerState.settledPage - page) <= 1,
                         player = player,
                         alignCenter = alignCenter,
                         alphaBg = alphaBg,
@@ -924,6 +937,7 @@ private fun MediaPage(
     onSide: (Int) -> Unit,
     linked: Pair<Float, Offset>,
     onView: (Float, Offset) -> Unit,
+    near: Boolean,
     onZoomed: (Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -981,7 +995,8 @@ private fun MediaPage(
     LaunchedEffect(alignCenter) { if (alignCenter && m.isVideo) offset = Offset.Zero }
 
     LaunchedEffect(isZoomed, active) { if (active) zoomCb(isZoomed) }
-    val activeNow by rememberUpdatedState(active)
+    // saat zoom, 1 foto di depan dan belakang ikut disiapkan tajam (tidak memuat ulang saat tap)
+    val nearNow by rememberUpdatedState(near)
     val viewCb by rememberUpdatedState(onView)
     val sideCb by rememberUpdatedState(onSide)
     LaunchedEffect(active, scale, offset) {
@@ -1172,7 +1187,7 @@ private fun MediaPage(
                         Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (mm.key == showKey) 1f else 0f }) {
                             FullResImage(
                                 mm.uri, Modifier.fillMaxSize(),
-                                zoom = if (abs(i - si) <= 1 || mm.key == showKey) ZoomInfo({ if (activeNow) scale else 1f }, { offset }, { rotDeg }) else null,
+                                zoom = if (abs(i - si) <= 1 || mm.key == showKey) ZoomInfo({ if (nearNow) scale else 1f }, { offset }, { rotDeg }) else null,
                                 onReady = { ready[mm.key] = true },
                                 previewKey = mm.key
                             )
