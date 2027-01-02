@@ -544,9 +544,8 @@ fun MediaGrid(
                 if (visibleInfo() != null) "terlihat" else "TIDAK terlihat")
             // tunggu foto selesai mengecil, baru berkedip
             snapshotFlow { CloseAnim.req }.first { it == null }
-            val total = if (CloseAnim.shortBlink) ShortBlinkMs else MarkTotalMs
             markBlink.snapTo(0f)
-            markBlink.animateTo(total, tween(total.toInt(), easing = LinearEasing))
+            markBlink.animateTo(MarkTotalMs, tween(MarkTotalMs.toInt(), easing = LinearEasing))
             markBlink.snapTo(-1f)
             markKey = null
         }

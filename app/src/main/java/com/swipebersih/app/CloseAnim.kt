@@ -32,16 +32,14 @@ internal object CloseAnim {
     class Req(val key: String, val uri: Uri, val ratio: Float)
 
     var req by mutableStateOf<Req?>(null)
-    /** true = penutupan terakhir pakai animasi, jadi penandanya cukup kedip pendek. */
-    var shortBlink = false
+    /** true = penutupan terakhir pakai animasi: penandanya kedip border, bukan huruf X. */
+    var fromAnim = false
     /** Posisi tile (koordinat root) yang dilaporkan grid. */
     var target by mutableStateOf<Pair<String, Rect>?>(null)
 
     /** Grid perlu melacak posisi media ini? */
     fun tracks(key: String): Boolean = key == ViewerEvents.viewing || key == req?.key
 }
-
-internal const val ShortBlinkMs = 800f
 
 /** Dipasang di tile grid biasa. [key] = media yang mungkin dituju animasi (null = bukan). */
 internal fun Modifier.closeTarget(key: String?): Modifier =
@@ -55,23 +53,23 @@ internal fun CloseAnimOverlay() {
         val context = LocalContext.current
         val progress = remember { Animatable(0f) }
         var origin by remember { mutableStateOf(Offset.Zero) }
-        var area by remember { mutableStateOf(Size.Zero) }
         LaunchedEffect(Unit) {
+            // grid rapat berat di gambar pertamanya: biarkan selesai dulu (tertutup foto), baru mulai bergerak
+            repeat(3) { withFrameNanos { } }
             progress.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
             if (CloseAnim.req === r) CloseAnim.req = null
         }
         // keluar dari layar ini di tengah animasi: jangan sampai tertinggal
         DisposableEffect(Unit) { onDispose { if (CloseAnim.req === r) CloseAnim.req = null } }
         fun target(): Rect? = CloseAnim.target?.takeIf { it.first == r.key }?.second?.translate(-origin)
-        Box(
-            Modifier.fillMaxSize().clipToBounds().onGloballyPositioned {
-                origin = it.positionInRoot(); area = it.size.toSize()
-            }
+        BoxWithConstraints(
+            Modifier.fillMaxSize().clipToBounds().onGloballyPositioned { origin = it.positionInRoot() }
         ) {
             Canvas(Modifier.fillMaxSize()) { drawRect(Color.Black.copy(alpha = 1f - progress.value)) }
-            if (area.width > 0f) {
-                val w = area.width
-                val h = area.height
+            // ukuran sudah diketahui di frame pertama, jadi tidak ada celah grid terlihat sekilas
+            if (constraints.maxWidth > 0) {
+                val w = constraints.maxWidth.toFloat()
+                val h = constraints.maxHeight.toFloat()
                 val ratio = if (r.ratio > 0f) r.ratio else w / h
                 val from = if (ratio > w / h) Rect(0f, (h - w / ratio) / 2f, w, (h + w / ratio) / 2f)
                 else Rect((w - h * ratio) / 2f, 0f, (w + h * ratio) / 2f, h)

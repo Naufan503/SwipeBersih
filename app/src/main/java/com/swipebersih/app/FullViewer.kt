@@ -270,14 +270,16 @@ private fun FullViewerBody(
     // Sengaja BUKAN rememberPagerState: state yang bisa dipulihkan membuat pager tetap di nomor halaman lama setelah
     // daftar ditukar, padahal burst yang terlipat sudah menggeser nomor semua halaman (viewer loncat ke foto lain)
     var swapKey by remember { mutableStateOf<String?>(null) }
-    val pagerState = remember(swapGen) {
-        PagerState(currentPage = if (swapGen == 0) start else swapStart) { pagesNow.size }
-    }
+    // Satu PagerState selama viewer terbuka: saat daftar ditukar posisinya ikut kunci halaman, jadi foto yang
+    // tampil tidak disusun ulang (tidak berkedip)
+    val pagerState = remember { PagerState(currentPage = start) { pagesNow.size } }
     // Pengaman: sesudah penukaran, halaman yang tampil harus berisi foto yang tadi dilihat
-    LaunchedEffect(pagerState) {
+    LaunchedEffect(swapGen) {
         val k = swapKey ?: return@LaunchedEffect
+        withFrameNanos { }
         val at = pagesNow.indexOfFirst { p -> p.members.any { it.key == k } }
         if (at >= 0 && pagerState.currentPage != at) pagerState.scrollToPage(at)
+        swapKey = null
     }
     fun pageVideo(i: Int): Boolean = pages.getOrNull(i)?.members?.first()?.isVideo == true
 
@@ -343,7 +345,9 @@ private fun FullViewerBody(
     val undoStack = remember { mutableStateListOf<String>() }
     val rotations = remember { mutableStateMapOf<String, Int>() }
 
-    val curPage = pages.getOrNull(pagerState.currentPage)
+    // tepat saat daftar ditukar nomor halaman lama belum disesuaikan: pegang fotonya lewat kunci
+    val curPage = swapKey?.let { k -> pages.firstOrNull { p -> p.members.any { it.key == k } } }
+        ?: pages.getOrNull(pagerState.currentPage)
     val current = curPage?.selected(picks)
     val burstItems = curPage?.members?.takeIf { it.size > 1 }
     val burstSel = burstItems?.indexOfFirst { it.key == current?.key } ?: -1

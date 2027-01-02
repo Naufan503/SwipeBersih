@@ -434,7 +434,7 @@ fun App(header: @Composable () -> Unit = {}) {
         // tanpa tile tujuan, media sudah di-erase, atau preview diputar: tutup instan seperti biasa
         val animate = m != null && CloseAnim.target?.first == m.key &&
             (viewer?.restore == true || showErased || m.key !in erased) && store.rotation(m.key) % 360 == 0
-        CloseAnim.shortBlink = animate
+        CloseAnim.fromAnim = animate
         CloseAnim.req = if (animate && m != null) CloseAnim.Req(m.key, m.uri, m.ratio) else null
         LastViewed.commit(); viewer = null; ViewerEvents.closed++
     }
@@ -650,7 +650,7 @@ fun App(header: @Composable () -> Unit = {}) {
                     val mark = if (!hidden) m.key else media
                         .filter { it.key !in erased && (!toFolder || it.folder == m.folder) }
                         .minByOrNull { abs(it.date - m.date) }?.key
-                    CloseAnim.shortBlink = false
+                    CloseAnim.fromAnim = false
                     LastViewed.mark(mark)
                     trace(context, "Cari: ${m.name} → " + (if (toFolder) "album ${m.folder}" else "semua media") +
                         if (mark != m.key) " (posisi terdekat)" else "")

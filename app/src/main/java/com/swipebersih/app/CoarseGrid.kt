@@ -682,12 +682,15 @@ internal fun CoarseGrid(
         if (!touched) keepInSafeZone(markIdx)
         trace(traceContext, "Penanda (grid rapat): ${(cells[markIdx] as? TileCell)?.m?.name} | sel ${markIdx + 1}/${cells.size} | $cols kolom")
         snapshotFlow { CloseAnim.req }.first { it == null }
-        val total = if (CloseAnim.shortBlink) ShortBlinkMs else MarkTotalMs
         markT.snapTo(0f)
         markOn = true
-        markT.animateTo(total, tween(total.toInt(), easing = LinearEasing))
+        markT.animateTo(MarkTotalMs, tween(MarkTotalMs.toInt(), easing = LinearEasing))
         markOn = false
         onMarkDone()
+    }
+    // kaca pembesar dibuka: penanda langsung dibuang
+    LaunchedEffect(lens.active) {
+        if (lens.active) { markOn = false; onMarkDone() }
     }
     // tinggi viewport berubah selagi penanda tampil (bar sistem kembali setelah viewer ditutup): sesuaikan lagi posisinya
     LaunchedEffect(heightPx) {
@@ -929,7 +932,7 @@ internal fun CoarseGrid(
                 @Suppress("UNUSED_VARIABLE")
                 val redraw = sheets.decodeVer + hiTick // berubah saat lembar / thumbnail tajam baru siap
                 val sel = selected
-                val mt = if (markOn) markT.value else -1f
+                val mt = if (markOn && !lens.active) markT.value else -1f
                 drawIntoCanvas { canvas ->
                     val nc = canvas.nativeCanvas
                     val l = layout
@@ -1038,7 +1041,7 @@ internal fun CoarseGrid(
                         val mr = l.rowOfCell(markIdx)
                         val tx = l.left + (markIdx - l.rowFirst[mr]) * l.pitch
                         val ty = l.rowTop[mr] - sc
-                        if (cols > MarkerXCols && !CloseAnim.shortBlink) drawMarkerX(nc, markPaints, tx, ty, ts, mt, size.width, size.height)
+                        if (cols > MarkerXCols && !CloseAnim.fromAnim) drawMarkerX(nc, markPaints, tx, ty, ts, mt, size.width, size.height)
                         else drawMarkerBlink(nc, markPaints, tx, ty, ts, mt)
                     }
                 }
