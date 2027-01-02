@@ -111,6 +111,8 @@ internal object ViewerEvents {
     var closed by mutableIntStateOf(0)
     /** Dinaikkan tiap viewer dibuka. */
     var opened by mutableIntStateOf(0)
+    /** Foto di viewer sedang di-zoom. */
+    var zoomed by mutableStateOf(false)
     /** Media yang sedang tampil di viewer (null = viewer tertutup): grid di belakang viewer menyusul posisinya lebih dulu. */
     var viewing by mutableStateOf<String?>(null)
 }

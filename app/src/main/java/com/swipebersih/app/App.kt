@@ -2,6 +2,13 @@
 
 package com.swipebersih.app
 
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import android.app.Activity
 import android.provider.MediaStore
@@ -428,6 +435,9 @@ fun App(header: @Composable () -> Unit = {}) {
         return
     }
 
+    var gridLive by remember { mutableStateOf(true) }
+    var gridAlpha by remember { mutableFloatStateOf(1f) }
+    var activity by remember { mutableIntStateOf(0) }
     fun closeViewer() {
         val k = ViewerEvents.viewing
         val m = viewer?.list?.firstOrNull { it.key == k }
@@ -436,7 +446,14 @@ fun App(header: @Composable () -> Unit = {}) {
             (viewer?.restore == true || showErased || m.key !in erased) && store.rotation(m.key) % 360 == 0
         CloseAnim.fromAnim = animate
         CloseAnim.req = if (animate && m != null) CloseAnim.Req(m.key, m.uri, m.ratio) else null
-        CloseAnim.reveal = if (animate) 0f else 1f
+        // grid sudah dilepas: dahulukan animasi, grid menyusul dengan memudar masuk
+        if (!gridLive) {
+            gridAlpha = 0f
+            scope.launch {
+                snapshotFlow { CloseAnim.req }.first { it == null }
+                animate(0f, 1f, animationSpec = tween(200)) { v, _ -> gridAlpha = v }
+            }
+        }
         LastViewed.commit(); viewer = null; ViewerEvents.closed++
     }
     // Grid tetap tampil di belakang viewer (viewer ditumpuk di atasnya, di akhir fungsi ini), jadi menutup viewer
@@ -507,7 +524,12 @@ fun App(header: @Composable () -> Unit = {}) {
                     .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
             )
             // tertutup viewer penuh: tetap tersusun (supaya instan saat kembali) tapi tidak digambar ulang tiap frame
-            .drawWithContent { if (viewer == null) drawContent() }
+            // selagi di belakang viewer disimpan sebagai satu gambar jadi, supaya tidak membebani geser / zoom
+            .graphicsLayer {
+                alpha = gridAlpha
+                compositingStrategy = if (viewer != null) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+            }
+            .drawWithContent { if (viewer == null || gridLive) drawContent() }
     ) {
         header()
         if (remote) RemoteTransferRow(
@@ -640,20 +662,31 @@ fun App(header: @Composable () -> Unit = {}) {
         if (vr != null) {
             // buka media baru selagi animasi tutup masih jalan: animasi lama langsung dibuang
             DisposableEffect(Unit) { CloseAnim.req = null; ViewerEvents.opened++; onDispose {} }
-            // lama di viewer: lepas thumbnail grid dari memori (dimuat lagi dari disk saat kembali)
+            // Grid di belakang tetap tergambar selama ada interaksi. 30 detik diam: dilepas dari memori.
+            // Dihidupkan lagi oleh sentuhan / ganti foto / zoom kembali normal (tidak selagi masih di-zoom)
             LaunchedEffect(Unit) {
-                while (true) {
-                    delay(60_000)
+                snapshotFlow { activity to ViewerEvents.zoomed }.collectLatest { (_, zoomedNow) ->
+                    if (!zoomedNow) gridLive = true
+                    delay(30_000)
+                    gridLive = false
                     ThumbSheets.date.trimCache()
                     ThumbSheets.size.trimCache()
                     ThumbCache.trimIdle()
                 }
             }
-            Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                // hanya mencatat sentuhan (tidak memakannya)
+                awaitPointerEventScope {
+                    while (true) {
+                        val e = awaitPointerEvent(PointerEventPass.Initial)
+                        if (e.changes.any { it.pressed != it.previousPressed }) activity++
+                    }
+                }
+            }) {
             FullViewer(
                 snapshot = vr.list, startKey = vr.startKey, existing = existing, erased = erased, store = store,
                 onClose = { closeViewer() },
-                onPage = { LastViewed.report(it); ViewerEvents.viewing = it },
+                onPage = { LastViewed.report(it); ViewerEvents.viewing = it; activity++ },
                 onLocate = { m, toFolder ->
                     // Media yang sedang di Erase disembunyikan dari galeri: yang dikedipkan media terdekat menurut tanggal
                     val hidden = m.key in erased && !showErased
@@ -661,7 +694,6 @@ fun App(header: @Composable () -> Unit = {}) {
                         .filter { it.key !in erased && (!toFolder || it.folder == m.folder) }
                         .minByOrNull { abs(it.date - m.date) }?.key
                     CloseAnim.fromAnim = false
-                    CloseAnim.reveal = 1f
                     LastViewed.mark(mark)
                     trace(context, "Cari: ${m.name} → " + (if (toFolder) "album ${m.folder}" else "semua media") +
                         if (mark != m.key) " (posisi terdekat)" else "")

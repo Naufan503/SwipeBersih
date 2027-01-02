@@ -333,6 +333,8 @@ private fun FullViewerBody(
     var uiVisible by remember { mutableStateOf(true) }
     var zoomed by remember { mutableStateOf(false) }
     var orient by remember { mutableIntStateOf(0) }
+    LaunchedEffect(zoomed) { ViewerEvents.zoomed = zoomed }
+    DisposableEffect(Unit) { onDispose { ViewerEvents.zoomed = false } }
     var touch by remember { mutableIntStateOf(0) }
     var infoMedia by remember { mutableStateOf<Media?>(null) }
     var speed by remember { mutableFloatStateOf(1f) }
