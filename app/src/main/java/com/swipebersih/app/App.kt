@@ -445,7 +445,7 @@ fun App(header: @Composable () -> Unit = {}) {
         val animate = m != null && CloseAnim.target?.first == m.key &&
             (viewer?.restore == true || showErased || m.key !in erased) && store.rotation(m.key) % 360 == 0
         CloseAnim.fromAnim = animate
-        CloseAnim.req = if (animate && m != null) CloseAnim.Req(m.key, m.uri, m.ratio) else null
+        CloseAnim.req = if (animate && m != null) CloseAnim.Req(m.key, m.uri, m.ratio, CloseAnim.view.first, CloseAnim.view.second) else null
         // grid sudah dilepas: dahulukan animasi, grid menyusul dengan memudar masuk
         if (!gridLive) {
             gridAlpha = 0f

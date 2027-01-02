@@ -343,6 +343,10 @@ private fun FullViewerBody(
     var goto by remember { mutableStateOf<String?>(null) }
     var alignCenter by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
+    // key media yang dituju lewat tap tepi; held = video itu belum pernah diputar
+    var tapKey by remember { mutableStateOf<String?>(null) }
+    var held by remember { mutableStateOf(false) }
+    LaunchedEffect(isPlaying) { if (isPlaying) held = false }
     var alphaBg by remember { mutableIntStateOf(store.alphaBg) }
     val undoStack = remember { mutableStateListOf<String>() }
     val rotations = remember { mutableStateMapOf<String, Int>() }
@@ -438,11 +442,14 @@ private fun FullViewerBody(
         if (m != null && m.isVideo) {
             player.setMediaItem(MediaItem.fromUri(m.uri))
             player.prepare()
-            player.playWhenReady = true
+            held = orient == 0 && settledKey == tapKey
+            player.playWhenReady = !held
         } else {
+            held = false
             player.pause()
             player.clearMediaItems()
         }
+        if (settledKey != tapKey) tapKey = null
     }
     // Kecepatan diubah, pitch audio tetap (pitch = 1f)
     LaunchedEffect(speed) { player.playbackParameters = PlaybackParameters(speed, 1f) }
@@ -571,6 +578,7 @@ private fun FullViewerBody(
         val i = pagerState.currentPage + dir
         val next = pages.getOrNull(i) ?: return
         if (next.isBurst) picks[next.key] = (if (dir > 0) next.members.first() else next.members.last()).key
+        tapKey = next.selected(picks).key
         scope.launch { pagerState.scrollToPage(i) }
     }
 
@@ -633,7 +641,8 @@ private fun FullViewerBody(
                         onSide = { dir -> step(dir) },
                         linked = linked,
                         onView = { s, o -> linked = s to o },
-                        onZoomed = { zoomed = it }
+                        onZoomed = { zoomed = it },
+                        sideSteps = held && orient == 0 && pagerState.settledPage == page
                     )
                 }
             }
@@ -944,7 +953,9 @@ private fun MediaPage(
     linked: Pair<Float, Offset>,
     onView: (Float, Offset) -> Unit,
     near: Boolean,
-    onZoomed: (Boolean) -> Unit
+    onZoomed: (Boolean) -> Unit,
+    /** Video yang belum diputar: tap tepi kiri / kanan pindah media seperti foto. */
+    sideSteps: Boolean
 ) {
     val scope = rememberCoroutineScope()
     // zoom dan posisi milik halaman: tetap saat foto burst diganti lewat strip, dan hanya berlaku untuk halaman ini
@@ -1006,6 +1017,7 @@ private fun MediaPage(
     val viewCb by rememberUpdatedState(onView)
     val sideCb by rememberUpdatedState(onSide)
     LaunchedEffect(active, scale, offset) {
+        if (active) CloseAnim.view = scale to offset
         if (active) viewCb(if (m.isVideo) 1f else scale, if (m.isVideo) Offset.Zero else offset)
     }
     LaunchedEffect(active, linked) {
@@ -1015,6 +1027,7 @@ private fun MediaPage(
         }
     }
 
+    val sideStepsNow by rememberUpdatedState(sideSteps)
     val tapModifier = if (m.isVideo) {
         Modifier.pointerInput(Unit) {
             var lastTap = 0L
@@ -1033,6 +1046,14 @@ private fun MediaPage(
                     true
                 }
                 if (ok == null || !tap) return@awaitEachGesture
+                val edge = if (down.position.x < size.width / 4f) -1 else if (down.position.x > size.width * 3f / 4f) 1 else 0
+                if (sideStepsNow && edge != 0) {
+                    pending?.cancel()
+                    pending = null
+                    lastTap = 0L
+                    sideCb(edge)
+                    return@awaitEachGesture
+                }
                 val now = System.currentTimeMillis()
                 val dir = if (down.position.x < size.width / 2f) -1 else 1
                 val inCenter = down.position.x > size.width / 3f && down.position.x < size.width * 2f / 3f

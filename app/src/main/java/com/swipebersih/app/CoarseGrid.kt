@@ -310,6 +310,21 @@ internal const val MarkTotalMs = 1450f
 /** Kedipan border penanda: tiga kali nyala 200 ms / mati 200 ms. Dipakai grid rapat (7-12 kolom) dan grid biasa. */
 internal fun markBlinkVisible(t: Float): Boolean = t >= 0f && t < 1200f && (t / 200f).toInt() % 2 == 0
 
+/** Ikon clapper kecil di pojok kanan bawah tile video (x, y = pojok kiri atas tile, ts = sisi tile). */
+private fun drawClapper(nc: android.graphics.Canvas, p: Paint, x: Float, y: Float, ts: Float) {
+    val w = ts * 0.34f
+    val h = w * 0.8f
+    val l = x + ts - w - ts * 0.08f
+    val t = y + ts - h - ts * 0.08f
+    val pad = w * 0.14f
+    p.color = 0xB0000000.toInt()
+    nc.drawRoundRect(l - pad, t - pad, l + w + pad, t + h + pad, pad, pad, p)
+    p.color = 0xFFFFFFFF.toInt()
+    nc.drawRect(l, t + h * 0.4f, l + w, t + h, p)
+    // bilah atas bergaris
+    for (i in 0..2) nc.drawRect(l + w * i * 0.36f, t, l + w * (i * 0.36f + 0.22f), t + h * 0.26f, p)
+}
+
 private class MarkPaints(val dp: Float) {
     val fill = Paint().apply { style = Paint.Style.FILL; color = 0xFFFFFFFF.toInt() }
     val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -485,6 +500,7 @@ internal fun CoarseGrid(
     val markPaints = remember(density) { MarkPaints(density.density) }
     val dimPaint = remember { Paint().apply { style = Paint.Style.FILL; color = 0xC7000000.toInt() } }
     val lensBg = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = 0xFF141414.toInt() } }
+    val clapPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val lensBlank = remember { Paint().apply { style = Paint.Style.FILL; color = 0xFF262626.toInt() } }
     val lensFrame = remember(density) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1038,6 +1054,9 @@ internal fun CoarseGrid(
                                         nc.drawBitmap(bmp, src, dst, bmpPaint)
                                     }
                                 }
+                                if (cols <= DirectOpenCols && (cells[idx] as? TileCell)?.m?.isVideo == true) {
+                                    drawClapper(nc, clapPaint, x, top, ts)
+                                }
                                 if (sel.isNotEmpty()) {
                                     val key = (cells[idx] as? TileCell)?.m?.key
                                     if (key != null && key in sel) nc.drawRect(x, top, x + ts, top + ts, selPaint)
@@ -1165,6 +1184,9 @@ internal fun CoarseGrid(
                                 } else {
                                     nc.drawRect(dst, lensBlank)
                                 }
+                            }
+                            if ((cells.getOrNull(ci) as? TileCell)?.m?.isVideo == true) {
+                                drawClapper(nc, clapPaint, x + lensGap, y + lensGap, cs - 2f * lensGap)
                             }
                         }
                     }

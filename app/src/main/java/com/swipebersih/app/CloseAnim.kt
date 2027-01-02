@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
@@ -29,7 +30,9 @@ import kotlin.math.roundToInt
 
 /** Animasi tutup viewer: foto utuh mengecil ke tile-nya di grid. */
 internal object CloseAnim {
-    class Req(val key: String, val uri: Uri, val ratio: Float)
+    class Req(val key: String, val uri: Uri, val ratio: Float, val zoom: Float, val pan: Offset)
+    /** Zoom dan geseran media yang sedang tampil di viewer. */
+    var view: Pair<Float, Offset> = 1f to Offset.Zero
 
     var req by mutableStateOf<Req?>(null)
     /** true = penutupan terakhir pakai animasi: penandanya kedip border, bukan huruf X. */
@@ -69,8 +72,15 @@ internal fun CloseAnimOverlay() {
                 val w = constraints.maxWidth.toFloat()
                 val h = constraints.maxHeight.toFloat()
                 val ratio = if (r.ratio > 0f) r.ratio else w / h
-                val from = if (ratio > w / h) Rect(0f, (h - w / ratio) / 2f, w, (h + w / ratio) / 2f)
-                else Rect((w - h * ratio) / 2f, 0f, (w + h * ratio) / 2f, h)
+                // mulai dari ukuran dan posisi yang sedang terlihat (termasuk zoom)
+                val fitW = if (ratio > w / h) w else h * ratio
+                val fitH = if (ratio > w / h) w / ratio else h
+                val cx = w / 2f + r.pan.x
+                val cy = h / 2f + r.pan.y
+                val from = Rect(
+                    cx - fitW * r.zoom / 2f, cy - fitH * r.zoom / 2f,
+                    cx + fitW * r.zoom / 2f, cy + fitH * r.zoom / 2f
+                )
                 // ukuran kotak berubah dari rasio asli ke persegi, isinya Crop: foto utuh menyusut jadi tile
                 val box = Modifier.layout { measurable, c ->
                     val t = target() ?: from
@@ -78,9 +88,17 @@ internal fun CloseAnimOverlay() {
                     fun mix(a: Float, b: Float) = a + (b - a) * p
                     val bw = mix(from.width, t.width).roundToInt().coerceAtLeast(1)
                     val bh = mix(from.height, t.height).roundToInt().coerceAtLeast(1)
-                    val placeable = measurable.measure(Constraints.fixed(bw, bh))
+                    // saat zoom dalam kotaknya jauh lebih besar dari layar: diukur kecil lalu diskalakan
+                    val k = maxOf(1f, bw.toFloat() / c.maxWidth, bh.toFloat() / c.maxHeight)
+                    val placeable = measurable.measure(
+                        Constraints.fixed((bw / k).roundToInt().coerceAtLeast(1), (bh / k).roundToInt().coerceAtLeast(1))
+                    )
                     layout(c.maxWidth, c.maxHeight) {
-                        placeable.place(mix(from.left, t.left).roundToInt(), mix(from.top, t.top).roundToInt())
+                        placeable.placeWithLayer(mix(from.left, t.left).roundToInt(), mix(from.top, t.top).roundToInt()) {
+                            scaleX = k
+                            scaleY = k
+                            transformOrigin = TransformOrigin(0f, 0f)
+                        }
                     }
                 }
                 Box(box.clipToBounds()) {
