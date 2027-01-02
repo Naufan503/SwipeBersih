@@ -1,5 +1,6 @@
 package com.swipebersih.app
 
+import androidx.compose.animation.core.animate
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -523,6 +524,23 @@ internal fun CoarseGrid(
         selection.keys = if (days.state(d, now) == 2) now - ks.toSet() else now + ks
     }
 
+    /** Buka viewer; kalau belum ada thumbnail di cache, pinjam potongan lembar mini supaya tidak hitam dulu. */
+    fun openMedia(m: Media) {
+        val slot = sheets.slotOf(m)
+        if (slot >= 0 && ThumbCache.best(m.key) == null) {
+            val sheet = sheets.sheet(slot / ThumbSheets.PER_SHEET, 0)
+            if (sheet != null) {
+                val cp = sheet.width / ThumbSheets.PER_ROW
+                val pos = slot % ThumbSheets.PER_SHEET
+                ThumbCache.putPreview(
+                    m.key,
+                    android.graphics.Bitmap.createBitmap(sheet, (pos % ThumbSheets.PER_ROW) * cp, (pos / ThumbSheets.PER_ROW) * cp, cp, cp)
+                )
+            }
+        }
+        onOpen(m)
+    }
+
     // ---- kaca pembesar ----
     val lens = remember { Lens() }
     DisposableEffect(Unit) { onDispose { lens.close() } }
@@ -552,7 +570,7 @@ internal fun CoarseGrid(
     fun openCell(k: Int) {
         val m = (cells.getOrNull(lens.cells.getOrElse(k) { -1 }) as? TileCell)?.m
         lens.close()
-        if (m != null) onOpen(m)
+        if (m != null) openMedia(m)
     }
 
     // thumbnail tajam untuk kotak di kaca pembesar, dari tengah ke luar (lembar mini hanya cadangan buram)
@@ -687,6 +705,10 @@ internal fun CoarseGrid(
         markT.animateTo(MarkTotalMs, tween(MarkTotalMs.toInt(), easing = LinearEasing))
         markOn = false
         onMarkDone()
+    }
+    // sehabis viewer ditutup dengan animasi: tile digambar melingkar dari foto tujuan
+    LaunchedEffect(ViewerEvents.closed) {
+        if (CloseAnim.reveal < 1f) animate(0f, 1f, animationSpec = tween(450)) { v, _ -> CloseAnim.reveal = v }
     }
     // kaca pembesar dibuka: penanda langsung dibuang
     LaunchedEffect(lens.active) {
@@ -915,7 +937,7 @@ internal fun CoarseGrid(
                                 if (idx >= 0) {
                                     if (lay.cols <= DirectOpenCols) {
                                         // 7-12 kolom: tile cukup besar, langsung buka tanpa kaca pembesar
-                                        (cells.getOrNull(idx) as? TileCell)?.m?.let { onOpen(it) }
+                                        (cells.getOrNull(idx) as? TileCell)?.m?.let { openMedia(it) }
                                     } else {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         openLens(idx, lay)
@@ -941,6 +963,17 @@ internal fun CoarseGrid(
                     // tile lebih besar dari thumbnail lembar (96px): pakai thumbnail tajam dari ThumbCache jika sudah ada
                     val hiBucket = if (direct) ThumbCache.bucketFor(ts.roundToInt()) else 0
                     val firstRow = l.rowAt(sc)
+                    // pusat dan jari-jari lingkaran yang sudah boleh digambar
+                    val rv = CloseAnim.reveal
+                    val from = closeCell?.second?.takeIf { rv < 1f && it < cells.size }
+                    var fx = 0f
+                    var fy = 0f
+                    if (from != null) {
+                        val fr = l.rowOfCell(from)
+                        fx = l.left + (from - l.rowFirst[fr]) * l.pitch
+                        fy = l.rowTop[fr] - sc
+                    }
+                    val radius = rv * kotlin.math.hypot(size.width, size.height) + ts * 2f
                     // siapkan (dekode) lembar untuk baris di luar layar DULU, lalu gambar baris yang kelihatan.
                     // Urutan ini penting: lembar yang kelihatan jadi yang paling baru dipakai di cache,
                     // jadi tidak ikut terbuang saat lembar prefetch masuk (penyebab tile berkedip kosong).
@@ -951,7 +984,7 @@ internal fun CoarseGrid(
                         if (a >= 0) sheets.ensure(a / ThumbSheets.PER_SHEET, lod)
                         if (b >= 0) sheets.ensure(b / ThumbSheets.PER_SHEET, lod)
                     }
-                    if (!(scattered && ts <= ThumbSheets.CELL)) {
+                    if (from == null && !(scattered && ts <= ThumbSheets.CELL)) {
                         val lastVisible = l.rowAt(sc + size.height)
                         val ahead = l.rowAt(sc + size.height * 1.7f)
                         for (pr in lastVisible + 1..ahead) prefetch(pr)
@@ -993,6 +1026,8 @@ internal fun CoarseGrid(
                             for (k in 0 until cnt) {
                                 val idx = l.rowFirst[r] + k
                                 val x = l.left + k * l.pitch
+                                // di luar lingkaran: belum digambar (lembarnya juga belum diminta)
+                                if (from != null && (x - fx) * (x - fx) + (top - fy) * (top - fy) > radius * radius) continue
                                 val slot = slots[idx]
                                 var drawn = false
                                 if (hiBucket > 0) {

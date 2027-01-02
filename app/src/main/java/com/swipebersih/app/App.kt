@@ -436,6 +436,7 @@ fun App(header: @Composable () -> Unit = {}) {
             (viewer?.restore == true || showErased || m.key !in erased) && store.rotation(m.key) % 360 == 0
         CloseAnim.fromAnim = animate
         CloseAnim.req = if (animate && m != null) CloseAnim.Req(m.key, m.uri, m.ratio) else null
+        CloseAnim.reveal = if (animate) 0f else 1f
         LastViewed.commit(); viewer = null; ViewerEvents.closed++
     }
     // Grid tetap tampil di belakang viewer (viewer ditumpuk di atasnya, di akhir fungsi ini), jadi menutup viewer
@@ -639,6 +640,15 @@ fun App(header: @Composable () -> Unit = {}) {
         if (vr != null) {
             // buka media baru selagi animasi tutup masih jalan: animasi lama langsung dibuang
             DisposableEffect(Unit) { CloseAnim.req = null; ViewerEvents.opened++; onDispose {} }
+            // lama di viewer: lepas thumbnail grid dari memori (dimuat lagi dari disk saat kembali)
+            LaunchedEffect(Unit) {
+                while (true) {
+                    delay(60_000)
+                    ThumbSheets.date.trimCache()
+                    ThumbSheets.size.trimCache()
+                    ThumbCache.trimIdle()
+                }
+            }
             Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
             FullViewer(
                 snapshot = vr.list, startKey = vr.startKey, existing = existing, erased = erased, store = store,
@@ -651,6 +661,7 @@ fun App(header: @Composable () -> Unit = {}) {
                         .filter { it.key !in erased && (!toFolder || it.folder == m.folder) }
                         .minByOrNull { abs(it.date - m.date) }?.key
                     CloseAnim.fromAnim = false
+                    CloseAnim.reveal = 1f
                     LastViewed.mark(mark)
                     trace(context, "Cari: ${m.name} → " + (if (toFolder) "album ${m.folder}" else "semua media") +
                         if (mark != m.key) " (posisi terdekat)" else "")

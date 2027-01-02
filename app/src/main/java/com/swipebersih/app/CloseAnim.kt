@@ -34,6 +34,8 @@ internal object CloseAnim {
     var req by mutableStateOf<Req?>(null)
     /** true = penutupan terakhir pakai animasi: penandanya kedip border, bukan huruf X. */
     var fromAnim = false
+    /** Grid rapat: seberapa jauh tile sudah digambar, melingkar dari foto tujuan (1 = semua). */
+    var reveal by mutableFloatStateOf(1f)
     /** Posisi tile (koordinat root) yang dilaporkan grid. */
     var target by mutableStateOf<Pair<String, Rect>?>(null)
 
@@ -54,8 +56,7 @@ internal fun CloseAnimOverlay() {
         val progress = remember { Animatable(0f) }
         var origin by remember { mutableStateOf(Offset.Zero) }
         LaunchedEffect(Unit) {
-            // grid rapat berat di gambar pertamanya: biarkan selesai dulu (tertutup foto), baru mulai bergerak
-            repeat(3) { withFrameNanos { } }
+            withFrameNanos { }
             progress.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
             if (CloseAnim.req === r) CloseAnim.req = null
         }

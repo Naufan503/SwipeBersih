@@ -146,6 +146,12 @@ object ThumbCache {
         }
     }
 
+    /** Sisakan hanya yang baru dipakai (seperempat kapasitas). */
+    fun trimIdle() { cache.trimToSize(cacheMax / 4) }
+
+    /** Gambar buram sementara untuk viewer, dipotong dari lembar mini grid rapat. */
+    fun putPreview(key: String, bmp: Bitmap) { put(key, bmp.width, bmp) }
+
     private fun put(key: String, bucket: Int, bmp: Bitmap, sharp: Boolean = false) {
         val p = prefix(key, sharp)
         cache.put("$p@$bucket", bmp)
