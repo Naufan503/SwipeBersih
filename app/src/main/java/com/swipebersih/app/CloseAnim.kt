@@ -2,6 +2,7 @@ package com.swipebersih.app
 
 import android.net.Uri
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -36,6 +37,8 @@ internal object CloseAnim {
     var fromAnim = false
     /** Grid rapat: seberapa jauh tile sudah digambar, melingkar dari foto tujuan (1 = semua). */
     var reveal by mutableFloatStateOf(1f)
+    /** Grid rapat sedang tampil: foto melesat dulu (0,25 dtk), baru grid meledak dari tile-nya (0,25 dtk). */
+    var coarse = false
     /** Posisi tile (koordinat root) yang dilaporkan grid. */
     var target by mutableStateOf<Pair<String, Rect>?>(null)
 
@@ -54,10 +57,16 @@ internal fun CloseAnimOverlay() {
     key(r) {
         val context = LocalContext.current
         val progress = remember { Animatable(0f) }
+        val burst = remember { CloseAnim.coarse }
         var origin by remember { mutableStateOf(Offset.Zero) }
         LaunchedEffect(Unit) {
             withFrameNanos { }
-            progress.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
+            // grid rapat: lambat di awal, cepat di akhir
+            progress.animateTo(
+                1f,
+                if (burst) tween(250, easing = CubicBezierEasing(0.55f, 0f, 0.85f, 0.35f))
+                else tween(300, easing = FastOutSlowInEasing)
+            )
             if (CloseAnim.req === r) CloseAnim.req = null
         }
         // keluar dari layar ini di tengah animasi: jangan sampai tertinggal
@@ -66,7 +75,8 @@ internal fun CloseAnimOverlay() {
         BoxWithConstraints(
             Modifier.fillMaxSize().clipToBounds().onGloballyPositioned { origin = it.positionInRoot() }
         ) {
-            Canvas(Modifier.fillMaxSize()) { drawRect(Color.Black.copy(alpha = 1f - progress.value)) }
+            // grid rapat tidak butuh latar: area gridnya sendiri masih kosong sampai foto tiba
+            if (!burst) Canvas(Modifier.fillMaxSize()) { drawRect(Color.Black.copy(alpha = 1f - progress.value)) }
             // ukuran sudah diketahui di frame pertama, jadi tidak ada celah grid terlihat sekilas
             if (constraints.maxWidth > 0) {
                 val w = constraints.maxWidth.toFloat()

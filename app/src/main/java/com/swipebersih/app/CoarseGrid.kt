@@ -1,5 +1,6 @@
 package com.swipebersih.app
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animate
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.layout.positionInRoot
@@ -707,8 +708,14 @@ internal fun CoarseGrid(
         onMarkDone()
     }
     // sehabis viewer ditutup dengan animasi: tile digambar melingkar dari foto tujuan
-    LaunchedEffect(ViewerEvents.closed) {
-        if (CloseAnim.reveal < 1f) animate(0f, 1f, animationSpec = tween(450)) { v, _ -> CloseAnim.reveal = v }
+    DisposableEffect(Unit) { CloseAnim.coarse = true; onDispose { CloseAnim.coarse = false } }
+    // begitu foto tiba (req kosong): cepat di awal, lambat di akhir
+    LaunchedEffect(ViewerEvents.closed, CloseAnim.req == null) {
+        if (CloseAnim.req == null && CloseAnim.reveal < 1f) {
+            animate(0f, 1f, animationSpec = tween(250, easing = CubicBezierEasing(0.1f, 0.7f, 0.25f, 1f))) { v, _ ->
+                CloseAnim.reveal = v
+            }
+        }
     }
     // kaca pembesar dibuka: penanda langsung dibuang
     LaunchedEffect(lens.active) {
@@ -973,7 +980,9 @@ internal fun CoarseGrid(
                         fx = l.left + (from - l.rowFirst[fr]) * l.pitch
                         fy = l.rowTop[fr] - sc
                     }
-                    val radius = rv * kotlin.math.hypot(size.width, size.height) + ts * 2f
+                    // selagi foto masih terbang (rv = 0) tidak ada yang digambar, lembarnya saja yang disiapkan
+                    val waiting = from != null && rv <= 0f
+                    val radius = if (waiting) -1f else rv * kotlin.math.hypot(size.width, size.height) + ts * 2f
                     // siapkan (dekode) lembar untuk baris di luar layar DULU, lalu gambar baris yang kelihatan.
                     // Urutan ini penting: lembar yang kelihatan jadi yang paling baru dipakai di cache,
                     // jadi tidak ikut terbuang saat lembar prefetch masuk (penyebab tile berkedip kosong).
@@ -983,6 +992,9 @@ internal fun CoarseGrid(
                         val b = slots[l.rowFirst[row] + l.rowCount[row] - 1]
                         if (a >= 0) sheets.ensure(a / ThumbSheets.PER_SHEET, lod)
                         if (b >= 0) sheets.ensure(b / ThumbSheets.PER_SHEET, lod)
+                    }
+                    if (waiting && !(scattered && ts <= ThumbSheets.CELL)) {
+                        for (pr in firstRow..l.rowAt(sc + size.height)) prefetch(pr)
                     }
                     if (from == null && !(scattered && ts <= ThumbSheets.CELL)) {
                         val lastVisible = l.rowAt(sc + size.height)
@@ -998,7 +1010,7 @@ internal fun CoarseGrid(
                         val cnt = l.rowCount[r]
                         if (cnt < 0) {
                             val h = cells[l.rowFirst[r]] as? HeaderCell
-                            if (h != null) {
+                            if (h != null && (from == null || abs(top - fy) < radius)) {
                                 nc.drawText(h.label, padX, top + l.headerH * 0.68f, textPaint)
                                 if (selecting) {
                                     val di = days.dayOfCell.getOrElse(l.rowFirst[r]) { -1 }
@@ -1027,7 +1039,7 @@ internal fun CoarseGrid(
                                 val idx = l.rowFirst[r] + k
                                 val x = l.left + k * l.pitch
                                 // di luar lingkaran: belum digambar (lembarnya juga belum diminta)
-                                if (from != null && (x - fx) * (x - fx) + (top - fy) * (top - fy) > radius * radius) continue
+                                if (from != null && (waiting || (x - fx) * (x - fx) + (top - fy) * (top - fy) > radius * radius)) continue
                                 val slot = slots[idx]
                                 var drawn = false
                                 if (hiBucket > 0) {
