@@ -1,5 +1,7 @@
 package com.swipebersih.app
 
+import androidx.compose.ui.graphics.StrokeCap
+import android.content.pm.ActivityInfo
 import kotlinx.coroutines.runInterruptible
 import androidx.compose.ui.draw.clipToBounds
 import kotlinx.coroutines.currentCoroutineContext
@@ -338,12 +340,16 @@ private fun FullViewerBody(
     var touch by remember { mutableIntStateOf(0) }
     var infoMedia by remember { mutableStateOf<Media?>(null) }
     var speed by remember { mutableFloatStateOf(1f) }
-    var repeat by remember { mutableStateOf(RepeatKind.ONE) }
+    // null = belum dipilih sendiri: ikut panjang video
+    var repeatChoice by remember { mutableStateOf<RepeatKind?>(null) }
     var muted by remember { mutableStateOf(false) }
     var goto by remember { mutableStateOf<String?>(null) }
     var alignCenter by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
     // key media yang dituju lewat tap tepi; held = video itu belum pernah diputar
+    // tahan layar video: arah (-1 mundur, 1 maju, 0 tidak ditahan) dan kecepatannya
+    var holdDir by remember { mutableIntStateOf(0) }
+    var holdSpeed by remember { mutableFloatStateOf(2f) }
     var tapKey by remember { mutableStateOf<String?>(null) }
     var held by remember { mutableStateOf(false) }
     LaunchedEffect(isPlaying) { if (isPlaying) held = false }
@@ -355,6 +361,8 @@ private fun FullViewerBody(
     val curPage = swapKey?.let { k -> pages.firstOrNull { p -> p.members.any { it.key == k } } }
         ?: pages.getOrNull(pagerState.currentPage)
     val current = curPage?.selected(picks)
+    // video di atas 10 menit berhenti di akhir, selain itu diulang; pilihan sendiri selalu menang
+    val repeat = repeatChoice ?: if ((current?.durationMs ?: 0L) > 10 * 60_000L) RepeatKind.OFF else RepeatKind.ONE
     val burstItems = curPage?.members?.takeIf { it.size > 1 }
     val burstSel = burstItems?.indexOfFirst { it.key == current?.key } ?: -1
     // semua foto burst dirender di muka (cache gambar sebesar layar) supaya berpindah tidak menunggu pemuatan
@@ -451,6 +459,34 @@ private fun FullViewerBody(
         }
         if (settledKey != tapKey) tapKey = null
     }
+    LaunchedEffect(holdDir) {
+        if (holdDir == 0) return@LaunchedEffect
+        val wasPlaying = player.playWhenReady
+        try {
+            if (holdDir > 0) {
+                snapshotFlow { holdSpeed }.collect { v ->
+                    if (v > 0f) player.setPlaybackSpeed(v)
+                    player.playWhenReady = v > 0f
+                }
+            } else {
+                // ExoPlayer tidak bisa memutar terbalik: ditiru dengan lompat mundur berulang
+                player.playWhenReady = false
+                var pos = player.currentPosition
+                var last = System.nanoTime()
+                while (true) {
+                    delay(100)
+                    if (player.playbackState == Player.STATE_BUFFERING) continue
+                    val now = System.nanoTime()
+                    pos = (pos - ((now - last) / 1_000_000 * holdSpeed).toLong()).coerceAtLeast(0L)
+                    last = now
+                    player.seekTo(pos)
+                }
+            }
+        } finally {
+            player.playbackParameters = PlaybackParameters(speed, 1f)
+            player.playWhenReady = wasPlaying
+        }
+    }
     // Kecepatan diubah, pitch audio tetap (pitch = 1f)
     LaunchedEffect(speed) { player.playbackParameters = PlaybackParameters(speed, 1f) }
     LaunchedEffect(muted) { player.volume = if (muted) 0f else 1f }
@@ -539,6 +575,16 @@ private fun FullViewerBody(
     }
 
     BackHandler { if (orient != 0) orient = 0 else onClose() }
+    // landscape beneran: Android yang memutar layar (notifikasi dan gestur ikut arah)
+    val activity = view.context.findActivity()
+    LaunchedEffect(orient) {
+        activity?.requestedOrientation = when (orient) {
+            90 -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            270 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+    DisposableEffect(Unit) { onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT } }
 
     // restoreMode: tombol utama = restore, Undo = tandai erase lagi
     fun erase() {
@@ -599,18 +645,26 @@ private fun FullViewerBody(
     val pr = with(density) { ins.getRight(density, LayoutDirection.Ltr).toDp() }
     val pb = with(density) { ins.getBottom(density).toDp() }
     val extra = 6.dp
-    val pad = when (orient) {
-        90 -> SafePad(pt, pr, pb, pl)
-        270 -> SafePad(pb, pl, pt, pr)
-        else -> SafePad(pl, pt, pr, pb)
-    }.plus(extra)
+    val pad = SafePad(pl, pt, pr, pb).plus(extra)
     val land = orient != 0
     val isVideo = current?.isVideo == true
     val sideW = 52.dp
+    // layar tetap menyala selagi video diputar di landscape; di-pause boleh mati lagi
+    // jaga-jaga ketiduran: 3 jam tanpa sentuhan, layar dibiarkan mati
+    var sleepy by remember { mutableStateOf(false) }
+    LaunchedEffect(touch, uiVisible, orient) {
+        sleepy = false
+        delay(3 * 60 * 60_000L)
+        sleepy = true
+    }
+    DisposableEffect(land && isPlaying && !sleepy) {
+        view.keepScreenOn = land && isPlaying && !sleepy
+        onDispose { view.keepScreenOn = false }
+    }
 
     CompositionLocalProvider(LocalViewerSettled provides entered) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        Box(Modifier.fillMaxSize().rotated(orient)) {
+        Box(Modifier.fillMaxSize()) {
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
@@ -618,7 +672,8 @@ private fun FullViewerBody(
                 // video hanya bisa digeser saat UI tampil (potret dan landscape sama)
                 userScrollEnabled = !zoomed && (uiVisible || !isVideo),
                 // foto depan dan belakang sudah termuat tajam, jadi tap kiri / kanan langsung tampil (saat zoom 1 saja: hemat memori)
-                beyondViewportPageCount = if (!entered) 0 else if (zoomed) 1 else 2,
+                // nonton di landscape (UI hilang): halaman sebelah tidak perlu disiapkan
+                beyondViewportPageCount = if (!entered || (land && isVideo && !uiVisible)) 0 else if (zoomed) 1 else 2,
                 key = { pages.getOrNull(it)?.key ?: it }
             ) { page ->
                 val vp = pages.getOrNull(page)
@@ -642,9 +697,21 @@ private fun FullViewerBody(
                         linked = linked,
                         onView = { s, o -> linked = s to o },
                         onZoomed = { zoomed = it },
-                        sideSteps = held && orient == 0 && pagerState.settledPage == page
+                        sideSteps = held && orient == 0 && pagerState.settledPage == page,
+                        onHold = { dir, v -> holdSpeed = v; holdDir = dir }
                     )
                 }
+            }
+
+            if (holdDir != 0) {
+                Text(
+                    (if (holdDir > 0) "▶▶ " else "◀◀ ") + "${holdSpeed}x",
+                    Modifier.align(if (holdDir > 0) Alignment.CenterStart else Alignment.CenterEnd)
+                        .padding(horizontal = 32.dp)
+                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    color = Color.White, style = MaterialTheme.typography.titleMedium
+                )
             }
 
             // Atas: kembali (tetap di tempat) + nama file di kiri
@@ -765,7 +832,7 @@ private fun FullViewerBody(
                             if (muted) "Mute" else "Suara", "Mute") { muted = !muted; touch++ }
                         OptButton(true, if (repeat == RepeatKind.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                             repeat.label, "Repeat: ${repeat.label}",
-                            tint = if (repeat == RepeatKind.OFF) Color.White.copy(alpha = 0.45f) else Color.White) { repeat = nextRepeat(repeat); touch++ }
+                            tint = if (repeat == RepeatKind.OFF) Color.White.copy(alpha = 0.45f) else Color.White) { repeatChoice = nextRepeat(repeat); touch++ }
                     }
                 }
             }
@@ -800,7 +867,7 @@ private fun FullViewerBody(
                             muted = muted, onMute = { muted = !muted; touch++ },
                             speed = speed, onSpeed = { speed = it; touch++ },
                             repeat = repeat,
-                            onRepeat = { repeat = nextRepeat(repeat); touch++ },
+                            onRepeat = { repeatChoice = nextRepeat(repeat); touch++ },
                             alignCenter = alignCenter, onAlign = { alignCenter = !alignCenter; touch++ },
                             land = land,
                             onOrient = { orient = nextOrient(orient); uiVisible = true; touch++ },
@@ -955,7 +1022,8 @@ private fun MediaPage(
     near: Boolean,
     onZoomed: (Boolean) -> Unit,
     /** Video yang belum diputar: tap tepi kiri / kanan pindah media seperti foto. */
-    sideSteps: Boolean
+    sideSteps: Boolean,
+    onHold: (Int, Float) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     // zoom dan posisi milik halaman: tetap saat foto burst diganti lewat strip, dan hanya berlaku untuk halaman ini
@@ -1028,6 +1096,7 @@ private fun MediaPage(
     }
 
     val sideStepsNow by rememberUpdatedState(sideSteps)
+    val holdCb by rememberUpdatedState(onHold)
     val tapModifier = if (m.isVideo) {
         Modifier.pointerInput(Unit) {
             var lastTap = 0L
@@ -1045,7 +1114,30 @@ private fun MediaPage(
                     }
                     true
                 }
-                if (ok == null || !tap) return@awaitEachGesture
+                if (ok == null && tap) {
+                    // ditahan: kanan maju, kiri mundur; geser atas / bawah mengubah kecepatan (0x sampai 4x)
+                    val dirHold = if (down.position.x < size.width / 2f) -1 else 1
+                    pending?.cancel()
+                    pending = null
+                    lastTap = 0L
+                    holdCb(dirHold, 2f)
+                    try {
+                        var startY: Float? = null
+                        while (true) {
+                            val e = awaitPointerEvent()
+                            val c = e.changes.firstOrNull { it.id == down.id } ?: break
+                            val y0 = startY ?: c.position.y.also { startY = it }
+                            val v = (2f + (y0 - c.position.y) / (size.height / 8f)).coerceIn(0f, 4f)
+                            e.changes.forEach { it.consume() }
+                            if (!c.pressed) break
+                            holdCb(dirHold, (v * 4f).roundToInt() / 4f)
+                        }
+                    } finally {
+                        holdCb(0, 2f)
+                    }
+                    return@awaitEachGesture
+                }
+                if (!tap) return@awaitEachGesture
                 val edge = if (down.position.x < size.width / 4f) -1 else if (down.position.x > size.width * 3f / 4f) 1 else 0
                 if (sideStepsNow && edge != 0) {
                     pending?.cancel()
@@ -1359,22 +1451,67 @@ private fun SeekBar(player: ExoPlayer, large: Boolean, onToggle: () -> Unit, onT
                 Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", tint = Color.White)
             }
         }
-        Slider(
+        if (large) LandSlider(
+            value = drag ?: position.toFloat(), duration = duration,
+            onDrag = { drag = it; player.setScrubbingModeEnabled(true); player.seekTo(it.toLong()); onTouch() },
+            onDone = {
+                player.setScrubbingModeEnabled(false)
+                drag?.let { position = it.toLong(); player.seekTo(it.toLong()) }
+                drag = null
+            },
+            modifier = Modifier.weight(1f).height(64.dp)
+        ) else Slider(
             value = (drag ?: position.toFloat()).coerceAtMost(duration.coerceAtLeast(1L).toFloat()),
-            onValueChange = { drag = it; player.seekTo(it.toLong()); onTouch() },
-            onValueChangeFinished = { drag?.let { position = it.toLong() }; drag = null },
+            onValueChange = { drag = it; player.setScrubbingModeEnabled(true); player.seekTo(it.toLong()); onTouch() },
+            onValueChangeFinished = { drag?.let { position = it.toLong(); player.setScrubbingModeEnabled(false); player.seekTo(it.toLong()) }; drag = null },
             valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
             interactionSource = slideSrc,
             thumb = {
-                SliderDefaults.Thumb(
-                    interactionSource = slideSrc,
-                    thumbSize = if (large) DpSize(10.dp, 10.dp) else DpSize(20.dp, 20.dp)
-                )
+                SliderDefaults.Thumb(interactionSource = slideSrc, thumbSize = DpSize(20.dp, 20.dp))
             },
-            modifier = Modifier.weight(1f).then(if (large) Modifier.height(28.dp) else Modifier)
+            modifier = Modifier.weight(1f)
         )
         Text(" ${durationText(position)}/${durationText(duration)} ", color = Color.White,
             style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+/** Slider landscape: garis tipis dan titik kecil, tetapi area sentuhnya setinggi panel bawah. */
+@Composable
+private fun LandSlider(
+    value: Float, duration: Long, onDrag: (Float) -> Unit, onDone: () -> Unit, modifier: Modifier
+) {
+    val max by rememberUpdatedState(duration.coerceAtLeast(1L).toFloat())
+    val drag by rememberUpdatedState(onDrag)
+    val done by rememberUpdatedState(onDone)
+    Canvas(
+        modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                val r = 7.dp.toPx() // sama dengan jari-jari titik, supaya titik tepat di bawah jari
+                fun send(x: Float) = drag(((x - r) / (size.width - 2f * r)).coerceIn(0f, 1f) * max)
+                down.consume()
+                send(down.position.x)
+                try {
+                    while (true) {
+                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        c.consume()
+                        if (!c.pressed) break
+                        send(c.position.x)
+                    }
+                } finally {
+                    done()
+                }
+            }
+        }
+    ) {
+        val r = 7.dp.toPx()
+        val y = size.height / 2f
+        val x = r + (value / max).coerceIn(0f, 1f) * (size.width - 2f * r)
+        val line = 4.dp.toPx()
+        drawLine(Color.White.copy(alpha = 0.35f), Offset(r, y), Offset(size.width - r, y), line, StrokeCap.Round)
+        drawLine(Color.White, Offset(r, y), Offset(x, y), line, StrokeCap.Round)
+        drawCircle(Color.White, r, Offset(x, y))
     }
 }
 

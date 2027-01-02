@@ -2,6 +2,9 @@
 
 package com.swipebersih.app
 
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.layout.layout
+import android.content.res.Configuration
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -435,6 +438,7 @@ fun App(header: @Composable () -> Unit = {}) {
         return
     }
 
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var gridLive by remember { mutableStateOf(true) }
     var gridAlpha by remember { mutableFloatStateOf(1f) }
     var activity by remember { mutableIntStateOf(0) }
@@ -518,6 +522,11 @@ fun App(header: @Composable () -> Unit = {}) {
     Box(Modifier.fillMaxSize()) {
     Column(
         Modifier.fillMaxSize().background(Color.Black)
+            // selama landscape grid tidak diukur, disusun, atau digambar sama sekali (posisinya tetap tersimpan)
+            .layout { measurable, c ->
+                if (landscape) layout(0, 0) {}
+                else measurable.measure(c).let { p -> layout(p.width, p.height) { p.place(0, 0) } }
+            }
             // inset tetap walau bar sistem disembunyikan viewer: grid di belakang tidak ikut naik / turun
             .windowInsetsPadding(
                 WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)

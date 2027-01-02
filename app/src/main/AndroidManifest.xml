@@ -13,7 +13,8 @@
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true"
-            android:screenOrientation="portrait">
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -121,7 +122,8 @@
 
         <!-- Mode Viewer: proses terpisah supaya tidak bercampur dengan galeri HP -->
         <activity android:name=".RemoteActivity" android:exported="true" android:label="Pilah Viewer"
-            android:process=":viewer" android:taskAffinity=".viewer" android:screenOrientation="portrait">
+            android:process=":viewer" android:taskAffinity=".viewer" android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
